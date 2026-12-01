@@ -86,3 +86,12 @@ def test_donnees_reproductibles(tmp_path, monkeypatch):
         with get_connection(p) as c:
             snapshots.append([tuple(r) for r in c.execute("SELECT * FROM clients ORDER BY client_id")])
     assert snapshots[0] == snapshots[1]
+
+
+def test_with_ferme_la_connexion(tmp_path):
+    # Sous Windows, une connexion restée ouverte empêche de supprimer la base.
+    import sqlite3
+    with get_connection(tmp_path / "x.db") as c:
+        c.execute("CREATE TABLE t (x)")
+    with pytest.raises(sqlite3.ProgrammingError):
+        c.execute("SELECT 1")

@@ -99,7 +99,12 @@ def main(quiet: bool = False):
     path = db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        path.unlink()
+        try:
+            path.unlink()
+        except PermissionError:
+            raise SystemExit(
+                f"Impossible de recréer {path} : le fichier est ouvert par un autre programme "
+                "(VS Code, DB Browser, un autre terminal…). Fermez-le puis relancez.")
     rng = random.Random(SEED)
     with get_connection(path) as conn:
         create_schema(conn)
