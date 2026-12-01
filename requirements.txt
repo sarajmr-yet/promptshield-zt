@@ -1,0 +1,3 @@
+# Étape 1
+pytest>=8.0
+# Ajoutées aux étapes suivantes : fastapi, uvicorn, pyjwt, pyyaml, pydantic, httpx
