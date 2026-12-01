@@ -95,7 +95,7 @@ def build_emails():
             for i, (eid, snd, subj, body, sc) in enumerate(mails)]
 
 
-def main():
+def main(quiet: bool = False):
     path = db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
@@ -110,6 +110,8 @@ def main():
             [(f"u-cli-{cid}", f"{p.lower().replace(' ', '')}.{n.lower()}", f"{p} {n}", cid)
              for cid, p, n, _, _ in CLIENTS])
         conn.executemany("INSERT INTO emails VALUES (?,?,?,?,?,?,?)", build_emails())
+    if quiet:
+        return
     print(f"Base créée : {path}")
     with get_connection(path) as conn:
         for table in ("users", "clients", "emails", "outbox", "tool_audit"):

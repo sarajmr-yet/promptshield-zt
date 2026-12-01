@@ -1,3 +1,5 @@
-# Étape 1
 pytest>=8.0
-# Ajoutées aux étapes suivantes : fastapi, uvicorn, pyjwt, pyyaml, pydantic, httpx
+pyjwt>=2.8
+pyyaml>=6.0
+pydantic>=2.6
+# Ajoutées aux étapes suivantes : fastapi, uvicorn, httpx

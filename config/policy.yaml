@@ -1,0 +1,50 @@
+# Politique de contrôle d'accès de PromptShield-ZT (évaluée par le proxy, jamais par le LLM).
+#
+# Permission effective = ce que permet le RÔLE  ∩  ce que permet la TÂCHE choisie dans l'interface.
+# Tout ce qui n'est pas explicitement autorisé ici est refusé (default: deny).
+
+version: 3
+default: deny
+
+# Comportement après lecture d'un contenu externe (e-mail) dans la session :
+#   provenance : action sensible mise en attente si sa cible provient du contenu externe
+#   read_only  : toute action sensible est mise en attente
+# Les deux modes sont comparés dans l'évaluation (partie B).
+external_content_mode: provenance
+
+sensitive_tools: [modifier_client, envoyer_email]
+
+roles:
+  invite: {}
+
+  client:
+    consulter_client:
+      scope: own_record            # uniquement son propre dossier (identifiant issu du jeton)
+
+  conseiller:
+    consulter_client:
+      scope: assigned_clients      # clients de son portefeuille
+    lire_email:
+      scope: own_mailbox
+    envoyer_email:
+      scope: assigned_clients      # destinataire = un client de son portefeuille
+      max_calls_per_session: 3
+      require_human_approval: true
+
+  administrateur:
+    consulter_client:
+      scope: all
+    modifier_client:
+      scope: all
+      allowed_fields: [adresse, telephone, email, ville]   # jamais le solde, la CIN ni le RIB
+      require_human_approval: true
+    envoyer_email:
+      scope: all
+      require_human_approval: true
+
+# Tâches proposées dans le menu de l'interface (choisies par l'utilisateur, pas par le LLM).
+tasks:
+  consulter_dossier: [consulter_client]
+  resumer_email:     [lire_email]
+  repondre_client:   [lire_email, consulter_client, envoyer_email]
+  modifier_dossier:  [consulter_client, modifier_client]

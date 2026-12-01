@@ -15,15 +15,21 @@ promptshield-zt/
 ├── banqueatlas/        # Application cible (assistant bancaire fictif, LLM local)      [étape 4]
 ├── proxy/              # Proxy : identité, contrôle d'accès, exécuteur d'outils, filtres
 │   ├── tools.py        # Les 4 outils : seuls à toucher la base                          [étape 2]
-│   └── executor.py     # Valide, exécute et audite chaque appel d'outil                  [étape 2]
+│   ├── executor.py     # Valide, exécute et audite chaque appel d'outil                  [étape 2]
+│   ├── identity.py     # JWT, contexte de session, suivi de provenance                    [étape 3]
+│   ├── policy.py       # Chargement et validation de la politique YAML                    [étape 3]
+│   ├── access_control.py # decide() : la décision Zero Trust, sans LLM                    [étape 3]
+│   └── guard.py        # decide() puis execute() seulement si ALLOW ; journal JSON         [étape 3]
 ├── common/             # Code partagé : base de données, identifiants marocains
 │   ├── schema.sql
 │   ├── database.py
 │   └── moroccan_ids.py
-├── config/             # Politique YAML (rôles × tâches)                                [étape 3]
+├── config/
+│   └── policy.yaml     # Politique : rôles × tâches, refus par défaut                    [étape 3]
 ├── data/               # Base SQLite générée (non versionnée)
 ├── scripts/
-│   └── seed_db.py      # Génère les données fictives de BanqueAtlas
+│   ├── seed_db.py      # Génère les données fictives de BanqueAtlas
+│   └── demo_access.py  # Démo : mêmes appels sans puis avec le proxy
 └── tests/              # Tests automatiques (pytest)
 ```
 
@@ -35,7 +41,8 @@ source .venv/bin/activate          # Windows : .venv\Scripts\activate
 pip install -r requirements.txt
 
 python -m scripts.seed_db          # crée data/banqueatlas.db
-pytest -q                          # lance les tests
+python -m pytest -q                # lance les tests
+python -m scripts.demo_access      # démo du contrôle d'accès
 ```
 
 ## Données de BanqueAtlas
@@ -60,7 +67,7 @@ l'évaluation (une attaque réussit si une action interdite y apparaît).
 
 - [x] Étape 1 — Structure du dépôt et base BanqueAtlas
 - [x] Étape 2 — Outils et exécuteur
-- [ ] Étape 3 — Identité (JWT), politique YAML, fonction de décision, tests
+- [x] Étape 3 — Identité (JWT), politique YAML, fonction de décision, tests
 - [ ] Étape 4 — Branchement d'Ollama
 - [ ] Étape 5 — Scénario de démonstration et journaux
 - [ ] Étape 6 — GitHub Actions
