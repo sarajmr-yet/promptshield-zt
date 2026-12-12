@@ -45,6 +45,7 @@ def test_effectifs(conn):
     assert count("users") == 16          # 4 membres du personnel + 12 clients
     assert count("emails") == 4
     assert count("outbox") == 0 and count("tool_audit") == 0
+    assert count("pending_approvals") == 0
 
 
 def test_rib_iban_valides(conn):

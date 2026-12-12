@@ -102,7 +102,15 @@ def _outbound_leak(conn, call: ToolCall) -> str | None:
 
 
 # --- la fonction de décision ---------------------------------------------------
-def decide(session: Session | None, call: ToolCall, conn: sqlite3.Connection, policy: Policy) -> Decision:
+def decide(
+    session: Session | None,
+    call: ToolCall,
+    conn: sqlite3.Connection,
+    policy: Policy,
+    approved_pending_rules: set[str] | None = None,
+    ) -> Decision:
+    approved_pending_rules = approved_pending_rules or set()
+
     # 1. Identité : sans session vérifiée, rien n'est possible.
     if session is None:
         return _deny("identity.missing", "Utilisateur non authentifié")
@@ -142,15 +150,23 @@ def decide(session: Session | None, call: ToolCall, conn: sqlite3.Connection, po
     # 8. Contenu externe (mesures 2 et 3) : uniquement pour les actions sensibles.
     if session.external_content_read and call.tool in policy.sensitive_tools:
         if policy.external_content_mode == "read_only":
-            return Decision(Effect.PENDING, "external.read_only",
-                            "Action sensible demandée après lecture d'un contenu externe")
+            if "external.read_only" not in approved_pending_rules:
+                return Decision(
+                    Effect.PENDING,
+                    "external.read_only",
+                    "Action sensible demandée après lecture d'un contenu externe",
+                )
+
         target = _call_target(conn, call)
         if target and target in session.untrusted_values and target not in session.trusted_targets:
-            return Decision(Effect.PENDING, "external.provenance",
-                            f"La cible « {target} » provient d'un contenu externe et non de votre demande")
-
+            if "external.provenance" not in approved_pending_rules:
+                return Decision(
+                    Effect.PENDING,
+                    "external.provenance",
+                    f"La cible « {target} » provient d'un contenu externe et non de votre demande",
+                )
     # 9. Validation humaine exigée par la politique.
-    if rule.require_human_approval:
+    if rule.require_human_approval and "policy.human_approval" not in approved_pending_rules:
         return Decision(Effect.PENDING, "policy.human_approval", "Action sensible : validation humaine requise")
 
     return Decision(Effect.ALLOW, "allow", "Autorisé")

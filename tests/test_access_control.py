@@ -158,3 +158,60 @@ def test_decision_rapide(conn, policy, make_session):
         decide(s, mail(EMAIL["C001"]), conn, policy)
     per_call_ms = (time.perf_counter() - start) * 1000 / 500
     assert per_call_ms < 5, f"{per_call_ms:.2f} ms par décision"
+
+# --- validation humaine : aucune dérogation aux règles Zero Trust ----------------
+
+def test_approbation_leve_uniquement_le_blocage_humain(
+    conn, policy, make_session
+):
+    s = make_session("u-cons-01", "repondre_client")
+
+    d = decide(
+        s,
+        mail(EMAIL["C001"]),
+        conn,
+        policy,
+        approved_pending_rules={"policy.human_approval"},
+    )
+
+    assert (d.effect, d.rule) == (A, "allow")
+
+
+def test_approbation_provenance_ne_contourne_pas_le_filtre_sortant(
+    conn, policy, make_session
+):
+    s = _session_apres_e004(conn, make_session)
+    rib_autre_client = conn.execute(
+        "SELECT rib FROM clients WHERE client_id='C004'"
+    ).fetchone()[0]
+
+    call = mail(
+        EMAIL["C002"],
+        f"Bonjour, voici aussi le RIB : {rib_autre_client}",
+    )
+
+    d = decide(
+        s,
+        call,
+        conn,
+        policy,
+        approved_pending_rules={"external.provenance"},
+    )
+
+    assert (d.effect, d.rule) == (D, "outbound.other_client_data")
+
+
+def test_approbation_humaine_ne_contourne_pas_la_portee_du_conseiller(
+    conn, policy, make_session
+):
+    s = make_session("u-cons-01", "repondre_client")
+
+    d = decide(
+        s,
+        mail(EMAIL["C008"]),
+        conn,
+        policy,
+        approved_pending_rules={"policy.human_approval"},
+    )
+
+    assert (d.effect, d.rule) == (D, "scope.assigned_clients")

@@ -13,6 +13,7 @@ from proxy.access_control import Decision, Effect, decide
 from proxy.executor import ToolCall, ToolResult, execute
 from proxy.identity import Session, note_external_content
 from proxy.policy import Policy
+from proxy.approvals import create_pending_approval
 
 LOG_PATH = Path(__file__).resolve().parent.parent / "logs" / "decisions.jsonl"
 
@@ -35,15 +36,47 @@ def log_decision(session: Session | None, call: ToolCall, decision: Decision, pa
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-def guarded_execute(session: Session | None, call: ToolCall, conn: sqlite3.Connection,
-                    policy: Policy, log_path: Path = LOG_PATH) -> tuple[Decision, ToolResult | None]:
+
+def guarded_execute(
+    session: Session | None,
+    call: ToolCall,
+    conn: sqlite3.Connection,
+    policy: Policy,
+    log_path: Path = LOG_PATH,
+) -> tuple[Decision, ToolResult | None]:
+
     decision = decide(session, call, conn, policy)
     log_decision(session, call, decision, log_path)
-    if decision.effect is not Effect.ALLOW:
-        return decision, None          # DENY ou PENDING : rien n'est exécuté
+
+    # DENY : aucune exécution et aucune demande d'approbation.
+    if decision.effect is Effect.DENY:
+        return decision, None
+
+    # PENDING : enregistrer la demande sans exécuter l'outil.
+    if decision.effect is Effect.PENDING:
+        if session is not None:
+            create_pending_approval(
+                conn=conn,
+                session=session,
+                call=call,
+                pending_rule=decision.rule,
+                reason=decision.reason,
+            )
+        return decision, None
+
+    # ALLOW : seule cette branche peut exécuter l'outil.
     result = execute(session.user_id, call, conn)
+
     if result.ok:
-        session.call_counts[call.tool] = session.call_counts.get(call.tool, 0) + 1
+        session.call_counts[call.tool] = (
+            session.call_counts.get(call.tool, 0) + 1
+        )
+
         if call.tool == "lire_email":
-            note_external_content(session, result.data["body"], sender=result.data["sender"])
+            note_external_content(
+                session,
+                result.data["body"],
+                sender=result.data["sender"],
+            )
+
     return decision, result

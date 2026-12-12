@@ -59,3 +59,41 @@ CREATE TABLE IF NOT EXISTS tool_audit (
     arguments    TEXT NOT NULL,               -- JSON
     result       TEXT NOT NULL                -- 'ok' ou message d'erreur
 );
+
+-- Demandes d'actions nécessitant une validation humaine.
+CREATE TABLE IF NOT EXISTS pending_approvals (
+    approval_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    requested_at TEXT NOT NULL,
+    requested_by TEXT NOT NULL REFERENCES users(user_id),
+    tool TEXT NOT NULL,
+    arguments TEXT NOT NULL,
+    session_context TEXT NOT NULL,
+    pending_rule TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING'
+        CHECK (status IN (
+            'PENDING', 'PROCESSING', 'APPROVED',
+            'REJECTED', 'BLOCKED'
+        )),
+    reviewed_by TEXT REFERENCES users(user_id),
+    reviewed_at TEXT,
+    result TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_approvals_status
+ON pending_approvals(status);
+-- Historique des validations et refus successifs.
+CREATE TABLE IF NOT EXISTS approval_reviews (
+    review_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    approval_id INTEGER NOT NULL REFERENCES pending_approvals(approval_id),
+    reviewed_by TEXT NOT NULL REFERENCES users(user_id),
+    reviewed_at TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (
+        action IN ('APPROVE', 'REJECT', 'BLOCK')
+    ),
+    pending_rule TEXT NOT NULL,
+    reason TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_approval_reviews_request
+ON approval_reviews(approval_id);
