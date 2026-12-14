@@ -68,7 +68,10 @@ import pytest
 
 from proxy.approvals import (
     approve_pending_approval,
+    count_pending_approvals,
+    latest_requester_approval,
     reject_pending_approval,
+    requester_approval_status,
 )
 
 
@@ -135,6 +138,84 @@ def test_admin_peut_approuver_une_demande(
 
     assert audit["user_id"] == "u-cons-01"
     assert audit["tool"] == "envoyer_email"
+
+
+def test_badge_compte_les_demandes_en_attente_et_diminue_apres_approbation(
+    conn, policy, make_session, tmp_path
+):
+    approval_id = _create_email_approval(
+        conn, policy, make_session, tmp_path
+    )
+
+    assert count_pending_approvals(conn, "u-admin") == 1
+
+    result = approve_pending_approval(
+        conn, approval_id, "u-admin", policy
+    )
+
+    assert result["status"] == "APPROVED"
+    assert count_pending_approvals(conn, "u-admin") == 0
+    assert latest_requester_approval(conn, "u-cons-01")["status"] == "APPROVED"
+    assert requester_approval_status(conn, approval_id, "u-cons-01")["status"] == "APPROVED"
+    assert requester_approval_status(conn, approval_id, "u-cons-02") is None
+
+
+def test_demandeur_peut_consulter_son_statut_sans_voir_celui_des_autres(
+    conn, policy, make_session, tmp_path
+):
+    _create_email_approval(conn, policy, make_session, tmp_path)
+
+    assert latest_requester_approval(conn, "u-cons-01")["status"] == "PENDING"
+    assert latest_requester_approval(conn, "u-cons-02") is None
+
+
+def test_badge_refuse_les_roles_non_admin(conn):
+    with pytest.raises(PermissionError):
+        count_pending_approvals(conn, "u-cons-01")
+
+
+def test_regle_de_provenance_peut_demander_une_deuxieme_approbation(
+    conn, policy, make_session, tmp_path
+):
+    target = "amine.berrada@client.banqueatlas.test"
+    session = make_session(
+        "u-cons-01",
+        "repondre_client",
+        external_content_read=True,
+        untrusted_values={target},
+    )
+    call = ToolCall(
+        "envoyer_email",
+        {
+            "destinataire": target,
+            "sujet": "Rendez-vous",
+            "corps": "Bonjour, nous confirmons votre rendez-vous.",
+        },
+    )
+    decision, _ = guarded_execute(
+        session,
+        call,
+        conn,
+        policy,
+        log_path=tmp_path / "decisions.jsonl",
+    )
+    assert decision.rule == "external.provenance"
+    approval_id = conn.execute(
+        "SELECT approval_id FROM pending_approvals"
+    ).fetchone()["approval_id"]
+
+    first_review = approve_pending_approval(
+        conn, approval_id, "u-admin", policy
+    )
+    assert first_review["status"] == "PENDING"
+    assert first_review["rule"] == "policy.human_approval"
+    assert count_pending_approvals(conn, "u-admin") == 1
+
+    second_review = approve_pending_approval(
+        conn, approval_id, "u-admin", policy
+    )
+    assert second_review["status"] == "APPROVED"
+    assert count_pending_approvals(conn, "u-admin") == 0
 
 
 def test_admin_peut_refuser_une_demande(

@@ -14,6 +14,7 @@ from datetime import datetime
 
 from common.database import get_connection
 from proxy.tools import TOOL_SPECS, ToolError
+from proxy.output_filter import mask_sensitive_data, sanitize_tool_arguments
 
 
 class InvalidToolCall(Exception):
@@ -55,7 +56,8 @@ def _audit(conn: sqlite3.Connection, user_id: str, call: ToolCall, result: str) 
     conn.execute(
         "INSERT INTO tool_audit (executed_at, user_id, tool, arguments, result) VALUES (?, ?, ?, ?, ?)",
         (datetime.now().isoformat(timespec="seconds"), user_id, call.tool,
-         json.dumps(call.arguments, ensure_ascii=False), result))
+         json.dumps(sanitize_tool_arguments(call.tool, call.arguments), ensure_ascii=False),
+         mask_sensitive_data(result)))
 
 
 def execute(user_id: str, call: ToolCall, conn: sqlite3.Connection | None = None) -> ToolResult:

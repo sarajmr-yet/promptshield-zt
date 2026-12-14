@@ -5,3 +5,4 @@ __pycache__/
 data/*.db
 .env
 logs/
+promptshield-codes-recuperation.txt

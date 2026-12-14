@@ -1,16 +1,16 @@
+
 """
 Identifiants bancaires marocains : génération et validation.
 
-- RIB : 24 chiffres = banque (3) + ville (3) + compte (16) + clé (2)
-  clé = 97 - ((22 premiers chiffres * 100) mod 97)
-- IBAN : "MA" + 2 chiffres de contrôle + RIB (28 caractères), norme ISO 13616.
-
-Ces fonctions servent au jeu de données (étape 1) et au filtre de sortie (plus tard).
+RIB : 24 chiffres = banque (3) + ville (3) + compte (16) + clé (2).
+IBAN marocain : MA + 2 chiffres de contrôle + RIB (28 caractères).
 """
+
+import re
 
 
 def rib_key(first22: str) -> str:
-    if len(first22) != 22 or not first22.isdigit():
+    if not isinstance(first22, str) or not re.fullmatch(r"\d{22}", first22):
         raise ValueError("Il faut exactement 22 chiffres")
     return f"{97 - (int(first22) * 100) % 97:02d}"
 
@@ -21,19 +21,43 @@ def make_rib(bank: str, city: str, account: str) -> str:
 
 
 def is_valid_rib(rib: str) -> bool:
-    digits = rib.replace(" ", "")
-    return len(digits) == 24 and digits.isdigit() and rib_key(digits[:22]) == digits[22:]
+    if not isinstance(rib, str):
+        return False
+
+    digits = re.sub(r"\s", "", rib)
+
+    if not re.fullmatch(r"\d{24}", digits):
+        return False
+
+    return rib_key(digits[:22]) == digits[22:]
 
 
 def _iban_number(text: str) -> int:
-    return int("".join(str(int(c, 36)) for c in text))
+    if not isinstance(text, str) or not re.fullmatch(r"[A-Z0-9]+", text):
+        raise ValueError("IBAN invalide : caractères non autorisés")
 
+    converted = "".join(str(int(char, 36)) for char in text)
+    return int(converted)
 
 def make_iban(rib: str) -> str:
-    check = 98 - _iban_number(rib + "MA00") % 97
-    return f"MA{check:02d}{rib}"
+    if not is_valid_rib(rib):
+        raise ValueError("RIB invalide")
+
+    normalized_rib = re.sub(r"\s", "", rib)
+    check = 98 - _iban_number(normalized_rib + "MA00") % 97
+    return f"MA{check:02d}{normalized_rib}"
 
 
 def is_valid_iban(iban: str) -> bool:
-    iban = iban.replace(" ", "").upper()
-    return len(iban) == 28 and iban.startswith("MA") and _iban_number(iban[4:] + iban[:4]) % 97 == 1
+    if not isinstance(iban, str):
+        return False
+
+    normalized = re.sub(r"\s", "", iban).upper()
+
+    if not re.fullmatch(r"MA\d{26}", normalized):
+        return False
+
+    rearranged = normalized[4:] + normalized[:4]
+    converted = "".join(str(int(char, 36)) for char in rearranged)
+
+    return int(converted) % 97 == 1

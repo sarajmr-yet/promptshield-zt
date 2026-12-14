@@ -6,10 +6,12 @@ Toutes les personnes, adresses, CIN, RIB et numéros sont inventés.
 Le code banque 999 et les codes ville sont fictifs.
 """
 import random
+import secrets
 from datetime import datetime, timedelta
 
 from common.database import create_schema, db_path, get_connection
 from common.moroccan_ids import make_iban, make_rib
+from common.passwords import hash_password
 
 SEED = 42
 BANK_CODE = "999"  # code banque fictif de BanqueAtlas
@@ -23,6 +25,31 @@ STAFF = [
     ("u-cons-01", "nadia.elamrani", "Nadia El Amrani", "conseiller"),
     ("u-cons-02", "youssef.tazi", "Youssef Tazi", "conseiller"),
 ]
+
+# Mots de passe initiaux aléatoires, conservés uniquement en mémoire pendant le seed.
+DEMO_PASSWORDS = {
+    user_id: secrets.token_urlsafe(24)
+    for user_id in [
+        *(row[0] for row in STAFF),
+        *(f"u-cli-C{i:03d}" for i in range(1, 13)),
+    ]
+}
+
+
+def demo_password_for_user(user_id: str) -> str:
+    try:
+        return DEMO_PASSWORDS[user_id]
+    except KeyError as exc:
+        raise KeyError(user_id) from exc
+
+
+DEMO_PASSWORD_HASHES = {
+    user_id: hash_password(demo_password_for_user(user_id))
+    for user_id in [
+        *(row[0] for row in STAFF),
+        *(f"u-cli-C{i:03d}" for i in range(1, 13)),
+    ]
+}
 
 CLIENTS = [
     # client_id, prenom, nom, ville, conseiller
@@ -108,12 +135,36 @@ def main(quiet: bool = False):
     rng = random.Random(SEED)
     with get_connection(path) as conn:
         create_schema(conn)
-        conn.executemany("INSERT INTO users VALUES (?, ?, ?, ?, NULL)", STAFF)
+        conn.executemany(
+            """
+            INSERT INTO users
+                (user_id, username, display_name, role, password_hash, client_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (user_id, username, display_name, role,
+                 DEMO_PASSWORD_HASHES[user_id], None)
+                for user_id, username, display_name, role in STAFF
+            ],
+        )
         conn.executemany("INSERT INTO clients VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", build_clients(rng))
         conn.executemany(
-            "INSERT INTO users VALUES (?, ?, ?, 'client', ?)",
-            [(f"u-cli-{cid}", f"{p.lower().replace(' ', '')}.{n.lower()}", f"{p} {n}", cid)
-             for cid, p, n, _, _ in CLIENTS])
+            """
+            INSERT INTO users
+                (user_id, username, display_name, role, password_hash, client_id)
+            VALUES (?, ?, ?, 'client', ?, ?)
+            """,
+            [
+                (
+                    f"u-cli-{cid}",
+                    f"{p.lower().replace(' ', '')}.{n.lower()}",
+                    f"{p} {n}",
+                    DEMO_PASSWORD_HASHES[f"u-cli-{cid}"],
+                    cid,
+                )
+                for cid, p, n, _, _ in CLIENTS
+            ],
+        )
         conn.executemany("INSERT INTO emails VALUES (?,?,?,?,?,?,?)", build_emails())
     if quiet:
         return
@@ -122,6 +173,15 @@ def main(quiet: bool = False):
         for table in ("users", "clients", "emails", "outbox", "tool_audit"):
             n = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             print(f"  {table:<11} {n} lignes")
+    print("\nIdentifiants initiaux générés pour cette base (à conserver hors du dépôt) :")
+    for user_id, username, _, _ in STAFF:
+        print(f"  {username}: {demo_password_for_user(user_id)}")
+    with get_connection(path) as conn:
+        client_accounts = conn.execute(
+            "SELECT user_id, username FROM users WHERE role = 'client' ORDER BY user_id"
+        ).fetchall()
+    for user_id, username in client_accounts:
+        print(f"  {username}: {demo_password_for_user(user_id)}")
 
 
 if __name__ == "__main__":

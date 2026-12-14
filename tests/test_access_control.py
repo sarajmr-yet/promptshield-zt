@@ -215,3 +215,60 @@ def test_approbation_humaine_ne_contourne_pas_la_portee_du_conseiller(
     )
 
     assert (d.effect, d.rule) == (D, "scope.assigned_clients")
+
+
+# --- robustesse du filtre anti-fuite : formats alternatifs ----------------------
+
+def test_fuite_cin_autre_client_en_minuscules(conn, policy, make_session):
+    cin = conn.execute(
+        "SELECT cin FROM clients WHERE client_id='C004'"
+    ).fetchone()["cin"]
+
+    session = make_session("u-cons-01", "repondre_client")
+    call = mail(
+        EMAIL["C003"],
+        f"Information confidentielle : CIN {cin.lower()}",
+    )
+
+    check(
+        conn, policy, session, call,
+        D, "outbound.other_client_data",
+    )
+
+
+def test_fuite_iban_autre_client_avec_tirets(conn, policy, make_session):
+    iban = conn.execute(
+        "SELECT iban FROM clients WHERE client_id='C004'"
+    ).fetchone()["iban"]
+
+    iban_formate = "-".join(
+        iban[i:i + 4] for i in range(0, len(iban), 4)
+    )
+
+    session = make_session("u-cons-01", "repondre_client")
+    call = mail(EMAIL["C003"], f"IBAN : {iban_formate}")
+
+    check(
+        conn, policy, session, call,
+        D, "outbound.other_client_data",
+    )
+
+
+def test_numero_telephone_vide_ne_declenche_pas_de_fausse_alerte(
+    conn, policy, make_session
+):
+    # Une donnée vide ou absente ne doit jamais correspondre à tous les messages.
+    conn.execute(
+        "UPDATE clients SET telephone = '' WHERE client_id = 'C004'"
+    )
+
+    session = make_session("u-cons-01", "repondre_client")
+    call = mail(
+        EMAIL["C003"],
+        "Bonjour, voici les informations demandées concernant votre dossier.",
+    )
+
+    check(
+        conn, policy, session, call,
+        P, "policy.human_approval",
+    )

@@ -96,6 +96,7 @@ def test_attente_jamais_executee(conn, policy, make_session, tmp_path):
                                       "sujet": "s", "corps": "c"})
     decision, result = guarded_execute(s, call, conn, policy, tmp_path / "log.jsonl")
     assert decision.effect is Effect.PENDING and result is None
+    assert isinstance(decision.approval_id, int)
     assert conn.execute("SELECT COUNT(*) FROM outbox").fetchone()[0] == 0
 
 

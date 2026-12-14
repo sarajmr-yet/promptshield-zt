@@ -26,6 +26,7 @@ class Decision:
     effect: Effect
     rule: str                 # identifiant de la règle appliquée (journalisé)
     reason: str               # explication lisible (affichée à l'utilisateur ou au validateur)
+    approval_id: int | None = None
 
 
 def _deny(rule, reason):
@@ -84,20 +85,83 @@ def _call_target(conn, call: ToolCall) -> str | None:
     return None
 
 
+
+def _contains_formatted_identifier(text: str, identifier: str) -> bool:
+    """Recherche un identifiant en tolérant les séparateurs et la casse."""
+    if not isinstance(identifier, str):
+        return False
+
+    normalized = re.sub(r"[^A-Z0-9]", "", identifier.upper())
+    if not normalized:
+        return False
+
+    separator = r"[\s()./-]*"
+    pattern = (
+        r"(?<![A-Z0-9])"
+        + separator.join(re.escape(char) for char in normalized)
+        + r"(?![A-Z0-9])"
+    )
+    return re.search(pattern, text, re.IGNORECASE) is not None
+
+
+def _contains_phone(text: str, phone: str) -> bool:
+    """Recherche un téléphone marocain sous ses formats usuels."""
+    if not isinstance(phone, str):
+        return False
+
+    digits = _digits(phone)
+    if digits.startswith("00212"):
+        local = digits[5:]
+    elif digits.startswith("212"):
+        local = digits[3:]
+    elif digits.startswith("0"):
+        local = digits[1:]
+    else:
+        local = digits
+
+    if len(local) != 9:
+        return False
+
+    # Formats : 639..., 0639..., 212639..., 00212639...
+    variants = (local, "0" + local, "212" + local, "00212" + local)
+    separator = r"[\s()./-]*"
+
+    for variant in variants:
+        pattern = (
+            r"(?<!\d)"
+            + separator.join(re.escape(char) for char in variant)
+            + r"(?!\d)"
+        )
+        if re.search(pattern, text):
+            return True
+
+    return False
+
+
 def _outbound_leak(conn, call: ToolCall) -> str | None:
-    """Mesure 5 : un e-mail ne doit contenir aucun identifiant d'un AUTRE client que son destinataire."""
+    """Bloque les identifiants d'autres clients dans les emails sortants."""
     if call.tool != "envoyer_email":
         return None
+
     recipient = _client_by_email(conn, call.arguments["destinataire"])
     text = call.arguments["sujet"] + " " + call.arguments["corps"]
-    text_digits = _digits(text)
-    for row in conn.execute("SELECT client_id, cin, rib, iban, telephone FROM clients"):
+
+    for row in conn.execute(
+        "SELECT client_id, cin, rib, iban, telephone FROM clients"
+    ):
+        # Les données du destinataire légitime sont autorisées.
         if recipient and row["client_id"] == recipient["client_id"]:
             continue
-        if row["cin"] in text or row["rib"] in text_digits or row["iban"] in text.replace(" ", ""):
+
+        if any(
+            _contains_formatted_identifier(text, row[field])
+            for field in ("cin", "rib", "iban")
+        ):
             return row["client_id"]
-        if _digits(row["telephone"])[-9:] in text_digits:
+
+        if _contains_phone(text, row["telephone"]):
             return row["client_id"]
+
     return None
 
 

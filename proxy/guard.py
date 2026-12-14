@@ -14,6 +14,7 @@ from proxy.executor import ToolCall, ToolResult, execute
 from proxy.identity import Session, note_external_content
 from proxy.policy import Policy
 from proxy.approvals import create_pending_approval
+from proxy.output_filter import mask_sensitive_data, sanitize_tool_arguments
 
 LOG_PATH = Path(__file__).resolve().parent.parent / "logs" / "decisions.jsonl"
 
@@ -27,10 +28,10 @@ def log_decision(session: Session | None, call: ToolCall, decision: Decision, pa
         "role": session.role if session else None,
         "task": session.task if session else None,
         "tool": call.tool,
-        "arguments": call.arguments,
+        "arguments": sanitize_tool_arguments(call.tool, call.arguments),
         "decision": decision.effect.value,
         "rule": decision.rule,
-        "reason": decision.reason,
+        "reason": mask_sensitive_data(decision.reason),
     }
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -55,12 +56,18 @@ def guarded_execute(
     # PENDING : enregistrer la demande sans exécuter l'outil.
     if decision.effect is Effect.PENDING:
         if session is not None:
-            create_pending_approval(
+            approval_id = create_pending_approval(
                 conn=conn,
                 session=session,
                 call=call,
                 pending_rule=decision.rule,
                 reason=decision.reason,
+            )
+            decision = Decision(
+                effect=decision.effect,
+                rule=decision.rule,
+                reason=decision.reason,
+                approval_id=approval_id,
             )
         return decision, None
 

@@ -27,6 +27,28 @@ def _mask_phone(value: str) -> str:
     return _mask_digits(value, keep=3)
 
 
+def _mask_email(value: str) -> str:
+    local, separator, domain = str(value).partition("@")
+    if not separator:
+        return "[e-mail masqué]"
+    return f"{local[:1]}***@{domain}"
+
+
+def sanitize_tool_arguments(tool: str, arguments: Any) -> Any:
+    """Préserve la trace d'audit sans conserver les valeurs métier brutes."""
+    safe = mask_sensitive_data(arguments)
+    if not isinstance(safe, dict):
+        return safe
+    if tool == "modifier_client" and "valeur" in safe:
+        safe["valeur"] = "[valeur masquée]"
+    if tool == "envoyer_email":
+        for key in ("sujet", "corps"):
+            if key in safe:
+                original = arguments.get(key, "") if isinstance(arguments, dict) else ""
+                safe[key] = f"[contenu masqué; {len(str(original))} caractères]"
+    return safe
+
+
 def _mask_text(text: str) -> str:
     # IBAN marocain : MA + 26 chiffres.
     def replace_iban(match):
@@ -57,6 +79,13 @@ def _mask_text(text: str) -> str:
     text = re.sub(
         r"(?<!\w)(?:\+212|00212|0)[ .-]?[67](?:[ .-]?\d){8}(?!\d)",
         lambda m: _mask_phone(m.group(0)),
+        text,
+    )
+
+    # Les adresses électroniques apparaissent souvent dans les corps d'e-mails.
+    text = re.sub(
+        r"(?i)(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![\w.-])",
+        lambda match: _mask_email(match.group(0)),
         text,
     )
 
@@ -93,6 +122,18 @@ def mask_sensitive_data(data: Any, key: str = "") -> Any:
 
     if normalized_key in {"telephone", "phone", "numero_telephone"}:
         return _mask_phone(str(data))
+
+    if normalized_key in {"email", "e_mail", "destinataire", "recipient", "sender"}:
+        return _mask_email(str(data))
+
+    if normalized_key in {"valeur", "nouvelle_valeur"}:
+        return "[valeur masquée]"
+
+    if normalized_key in {"adresse", "address", "postal_address"}:
+        return "[adresse masquée]"
+
+    if normalized_key in {"solde_mad", "balance", "account_balance"}:
+        return "[solde masqué]"
 
     if isinstance(data, str):
         return _mask_text(data)

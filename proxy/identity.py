@@ -7,6 +7,7 @@ chaque vérification : rien de ce qui compte pour l'autorisation ne vient du pro
 """
 import os
 import re
+import secrets
 import sqlite3
 import uuid
 from dataclasses import dataclass, field
@@ -15,7 +16,9 @@ from datetime import datetime, timedelta, timezone
 import jwt
 
 ALGORITHM = "HS256"
-DEV_SECRET = "dev-only-change-me-0123456789abcdef"   # à remplacer via PROMPTSHIELD_JWT_SECRET
+# Secret aléatoire propre au processus pour la démo; configurez un secret stable
+# via PROMPTSHIELD_JWT_SECRET si les sessions doivent survivre à un redémarrage.
+DEV_SECRET = secrets.token_urlsafe(48)
 
 
 class AuthError(Exception):
@@ -23,13 +26,24 @@ class AuthError(Exception):
 
 
 def _secret() -> str:
-    return os.environ.get("PROMPTSHIELD_JWT_SECRET", DEV_SECRET)
+    configured = os.environ.get("PROMPTSHIELD_JWT_SECRET")
+    if configured:
+        if len(configured) < 32:
+            raise ValueError("PROMPTSHIELD_JWT_SECRET doit contenir au moins 32 caractères.")
+        return configured
+    return DEV_SECRET
 
 
-def issue_token(user_id: str, task: str, ttl_minutes: int = 60, secret: str | None = None) -> str:
-    """Émis par le proxy à la connexion (authentification de démonstration)."""
+def issue_token(
+    user_id: str,
+    task: str,
+    ttl_minutes: int = 60,
+    secret: str | None = None,
+    token_version: int = 0,
+) -> str:
+    """Émis par le proxy après authentification et vérification de la tâche."""
     now = datetime.now(timezone.utc)
-    claims = {"sub": user_id, "task": task, "iat": now,
+    claims = {"sub": user_id, "task": task, "ver": token_version, "iat": now,
               "exp": now + timedelta(minutes=ttl_minutes), "jti": uuid.uuid4().hex}
     return jwt.encode(claims, secret or _secret(), algorithm=ALGORITHM)
 
@@ -57,10 +71,12 @@ def verify_token(token: str, conn: sqlite3.Connection, secret: str | None = None
                             options={"require": ["sub", "task", "exp", "jti"]})
     except jwt.PyJWTError as e:
         raise AuthError(f"Jeton invalide : {e}") from e
-    user = conn.execute("SELECT user_id, role, client_id FROM users WHERE user_id = ?",
+    user = conn.execute("SELECT user_id, role, client_id, token_version FROM users WHERE user_id = ?",
                         (claims["sub"],)).fetchone()
     if user is None:
         raise AuthError("Utilisateur inconnu")
+    if claims.get("ver", 0) != user["token_version"]:
+        raise AuthError("Session révoquée; veuillez vous reconnecter.")
     portfolio = set()
     if user["role"] == "conseiller":
         portfolio = {r[0] for r in conn.execute(

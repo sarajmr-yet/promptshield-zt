@@ -95,6 +95,55 @@ def list_pending_approvals(
     return [dict(row) for row in rows]
 
 
+def count_pending_approvals(
+    conn: sqlite3.Connection,
+    reviewer_id: str,
+) -> int:
+    """Compte les demandes en attente sans charger leur contenu."""
+    if not _check_admin(conn, reviewer_id):
+        raise PermissionError("Seul un administrateur peut consulter les demandes.")
+
+    row = conn.execute(
+        "SELECT COUNT(*) AS pending_count FROM pending_approvals WHERE status = 'PENDING'"
+    ).fetchone()
+    return int(row["pending_count"])
+
+
+def latest_requester_approval(
+    conn: sqlite3.Connection,
+    requester_id: str,
+) -> dict | None:
+    """Retourne le statut de la dernière demande du compte, sans détails sensibles."""
+    row = conn.execute(
+        """
+        SELECT approval_id, tool, status, pending_rule, reviewed_at
+        FROM pending_approvals
+        WHERE requested_by = ?
+        ORDER BY approval_id DESC
+        LIMIT 1
+        """,
+        (requester_id,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def requester_approval_status(
+    conn: sqlite3.Connection,
+    approval_id: int,
+    requester_id: str,
+) -> dict | None:
+    """Retourne le statut d’une demande seulement à son demandeur."""
+    row = conn.execute(
+        """
+        SELECT status, pending_rule
+        FROM pending_approvals
+        WHERE approval_id = ? AND requested_by = ?
+        """,
+        (approval_id, requester_id),
+    ).fetchone()
+    return dict(row) if row else None
+
+
 def _claim_approval(
     conn: sqlite3.Connection,
     approval_id: int,
@@ -340,13 +389,25 @@ def approve_pending_approval(
         )
         return {"status": "BLOCKED", "reason": str(exc)}
 
-    # Une approbation ne lève que la règle exacte qui était en attente.
+    # Une approbation ne lève que la règle en attente et celles déjà approuvées
+    # lors des étapes précédentes de cette même demande.
+    prior_reviews = conn.execute(
+        """
+        SELECT DISTINCT pending_rule
+        FROM approval_reviews
+        WHERE approval_id = ? AND action = 'APPROVE'
+        """,
+        (approval_id,),
+    ).fetchall()
+    approved_rules = {pending_rule}
+    approved_rules.update(row["pending_rule"] for row in prior_reviews)
+
     decision = decide(
         session=session,
         call=call,
         conn=conn,
         policy=policy,
-        approved_pending_rules={pending_rule},
+        approved_pending_rules=approved_rules,
     )
 
     if decision.effect is Effect.DENY:

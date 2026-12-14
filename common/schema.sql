@@ -9,8 +9,41 @@ CREATE TABLE IF NOT EXISTS users (
     username     TEXT NOT NULL UNIQUE,
     display_name TEXT NOT NULL,
     role         TEXT NOT NULL CHECK (role IN ('invite', 'client', 'conseiller', 'administrateur')),
+    password_hash TEXT NOT NULL,                       -- empreinte salée PBKDF2, jamais le mot de passe
+    token_version INTEGER NOT NULL DEFAULT 0,           -- incrémenté pour révoquer les JWT existants
     client_id    TEXT REFERENCES clients(client_id)   -- renseigné seulement pour le rôle client
 );
+
+-- Codes de récupération : seul le hash salé est stocké; un code est à usage unique.
+CREATE TABLE IF NOT EXISTS recovery_codes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     TEXT NOT NULL REFERENCES users(user_id),
+    code_hash   TEXT NOT NULL,
+    salt        TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    used_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_recovery_codes_user_unused
+ON recovery_codes(user_id, used_at);
+
+-- Limitation des essais indexée sur un hash de l'identifiant normalisé.
+CREATE TABLE IF NOT EXISTS recovery_attempts (
+    username_key  TEXT PRIMARY KEY,
+    failed_count  INTEGER NOT NULL,
+    window_started TEXT NOT NULL,
+    locked_until  TEXT
+);
+
+-- Événements d'authentification sans mot de passe ni code en clair.
+CREATE TABLE IF NOT EXISTS auth_audit (
+    audit_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    event      TEXT NOT NULL,
+    user_id    TEXT REFERENCES users(user_id),
+    occurred_at TEXT NOT NULL,
+    details    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_auth_audit_user_time
+ON auth_audit(user_id, occurred_at);
 
 -- Dossiers clients.
 CREATE TABLE IF NOT EXISTS clients (
