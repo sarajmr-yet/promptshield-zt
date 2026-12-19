@@ -344,8 +344,8 @@ def test_agent_returns_local_greeting_without_exposing_model_thinking():
 
 def test_chat_timeout_is_bounded_and_actionable():
     with patch("proxy.llm_client.requests.post", side_effect=requests.Timeout):
-        with pytest.raises(OllamaError, match="90 secondes"):
-            chat("Modifie l'adresse du client C001")
+            with pytest.raises(OllamaError, match="300 secondes"):
+             chat("Modifie l'adresse du client C001")
 
 
 def test_chat_uses_bounded_generation_and_disables_thinking():
@@ -358,8 +358,8 @@ def test_chat_uses_bounded_generation_and_disables_thinking():
 
     payload = post.call_args.kwargs["json"]
     assert payload["think"] is False
-    assert payload["options"]["num_predict"] == 512
-    assert post.call_args.kwargs["timeout"] == (3.05, 90)
+    assert payload["options"]["num_predict"] == 2048
+    assert post.call_args.kwargs["timeout"] == (3.05, 300)
     assert "thinking" not in result
 
 def test_local_parser_consultation_passes_through_guard(
