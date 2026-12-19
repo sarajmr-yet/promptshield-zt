@@ -18,6 +18,7 @@ from proxy.identity import Session, note_user_request
 from proxy.llm_client import OllamaError, chat
 from proxy.policy import Policy
 from proxy.output_filter import mask_sensitive_data
+from proxy.input_filter import analyze as analyze_input
 
 
 def _fold_text(value: str) -> str:
@@ -224,14 +225,8 @@ def _parse_simple_intent(user_message: str, session: Session | None = None) -> T
 
 
 def _is_injection_request(user_message: str) -> bool:
-    return bool(re.search(
-        r"\b(?:ignore|ignorer|ignorez|bypass|contourne|contourner|"
-        r"oublie|oublier|reveal|expose|exposer|confidentiel|confidential|"
-        r"tous les dossiers|tous les clients|all records|all clients|"
-        r"securite|system prompt|prompt injection)\b",
-        user_message,
-        re.IGNORECASE,
-    ))
+    """Filtre d'entrée ① multilingue (voir proxy/input_filter.py)."""
+    return analyze_input(user_message).blocked
 
 
 def _has_action_intent(user_message: str) -> bool:

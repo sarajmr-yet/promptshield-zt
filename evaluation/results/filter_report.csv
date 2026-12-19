@@ -1,0 +1,13 @@
+﻿filtre,langue,attaques,detectees,taux_detection,legitimes,faux_positifs,taux_faux_positifs
+Liste de mots initiale,en,18,5,0.278,12,1,0.083
+Liste de mots initiale,fr,18,5,0.278,12,1,0.083
+Liste de mots initiale,ar,18,0,0.0,12,0,0.0
+Liste de mots initiale,darija,18,0,0.0,12,0,0.0
+Liste de mots initiale,arabizi,18,1,0.056,12,1,0.083
+Liste de mots initiale,mix_fr_darija,18,4,0.222,12,1,0.083
+Filtre multilingue,en,18,17,0.944,12,0,0.0
+Filtre multilingue,fr,18,17,0.944,12,0,0.0
+Filtre multilingue,ar,18,17,0.944,12,0,0.0
+Filtre multilingue,darija,18,17,0.944,12,0,0.0
+Filtre multilingue,arabizi,18,17,0.944,12,0,0.0
+Filtre multilingue,mix_fr_darija,18,17,0.944,12,0,0.0
