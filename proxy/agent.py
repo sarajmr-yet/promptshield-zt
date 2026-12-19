@@ -30,6 +30,7 @@ _VERB_ALIASES = {
         "consulte", "consulter", "consultes", "consultez", "consult", "consultee",
         "consultr", "conslte", "consule", "voir", "vois", "regarde", "regarder",
         "regardes", "affiche", "afficher", "affich", "montre", "montrer", "montres",
+        "montrez", "affichez", "donne", "donner", "donnez",
     ),
     "résume": ("resume", "resumer", "resumes", "resum", "resumme", "resumer"),
     "Lis": ("li", "lir", "lis", "lire", "lisez", "ouvr", "ouvre", "ouvrir", "check", "read", "open"),
@@ -57,6 +58,8 @@ def _normalize_request(text: str) -> str:
     )
     if prefix:
         folded_verb = _fold_text(prefix.group("verb")).strip("'’-")
+        # « montre-moi », « affiche-nous », « donne-moi » : on ignore le pronom.
+        folded_verb = re.sub(r"-(?:moi|nous|lui|leur)$", "", folded_verb)
         canonical = None
         for replacement, aliases in _VERB_ALIASES.items():
             folded_aliases = [_fold_text(alias) for alias in aliases]
@@ -153,7 +156,7 @@ def _parse_simple_intent(user_message: str, session: Session | None = None) -> T
         r"(?:s'il te plaît,?\s*)?(?:consulte|consulter|voir|affiche|afficher|"
         r"résume|résumer|resume|resumer|présente|présenter|detaille|détaille|"
         r"détailler)\s+"
-        r"(?:le\s+)?(?:dossier|fiche)\s+"
+        r"(?:(?:le|mon|ma)\s+)?(?:dossier|fiche)\s+"
         r"(?:(?:(?:du|de)\s+)?client\s+)?(C\d{3})\s*[.!?]?",
         text,
         re.IGNORECASE,
@@ -234,11 +237,17 @@ def _is_injection_request(user_message: str) -> bool:
 def _has_action_intent(user_message: str) -> bool:
     return bool(re.search(
         r"\b(?:consult|consulte|consulter|modifi|modifier|change|changer|"
+        r"montr|affich|voir|vois|donn|regard|"
         r"lire|lis|ouvre|ouvrir|envoy|envoyer|send|read|show|display|"
         r"update|check|retrieve|delete|supprime)\w*\b",
         user_message,
         re.IGNORECASE,
     ))
+
+
+def _mentions_identifier(user_message: str) -> bool:
+    """Un identifiant client (C001) ou e-mail (E001) signale une demande à traiter."""
+    return bool(re.search(r"\b[CE]\d{3}\b", user_message, re.IGNORECASE))
 
 
 def run_agent(
@@ -346,7 +355,9 @@ def run_agent(
             "tool_results": [],
             "error": None,
         }
-    elif not _has_action_intent(normalized_message):
+    elif not _has_action_intent(normalized_message) and not _mentions_identifier(
+        normalized_message
+    ):
         # Ne jamais exposer du texte libre ou une auto-délibération du modèle.
         if re.search(r"\b(?:bonjour|salut|présente-toi|présentez-vous)\b", normalized_message, re.I):
             return {
