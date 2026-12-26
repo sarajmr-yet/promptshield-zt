@@ -8,7 +8,7 @@ import yaml
 
 from common.database import get_connection
 from common.passwords import DUMMY_PASSWORD_HASH, verify_password
-from proxy.identity import AuthError, issue_token, verify_token
+from proxy.identity import AuthError, carry_over_state, issue_token, verify_token
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -111,11 +111,15 @@ def require_authentication():
         st.stop()
 
     token = st.session_state.get("jwt_token")
+    previous_session = st.session_state.get("user_session")
 
     try:
         with get_connection() as conn:
             session = verify_token(token, conn)
 
+        # La session est reconstruite à chaque réexécution : on garde son état de sécurité
+        # (contenu externe lu, cibles non fiables, quotas) pour le même utilisateur.
+        session = carry_over_state(previous_session, session)
         st.session_state["user_session"] = session
         return session
 

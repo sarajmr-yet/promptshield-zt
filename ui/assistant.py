@@ -7,7 +7,7 @@ import streamlit as st
 from common.database import get_connection
 from proxy.agent import run_agent
 from proxy.approvals import latest_requester_approval, requester_approval_status
-from proxy.identity import AuthError
+from proxy.identity import AuthError, carry_over_state
 from proxy.policy import load_policy as load_agent_policy
 from ui.auth import get_allowed_tasks, load_policy as load_auth_policy, switch_task
 
@@ -141,6 +141,8 @@ def show_assistant(session):
         if st.button("Changer la tâche", key="switch_assistant_task"):
             try:
                 token, new_session = switch_task(session.user_id, selected_task)
+                # Changer de tâche ne doit pas effacer la provenance ni les quotas.
+                new_session = carry_over_state(session, new_session)
                 st.session_state["jwt_token"] = token
                 st.session_state["user_session"] = new_session
                 # A new session id starts a clean conversation under the new task.
