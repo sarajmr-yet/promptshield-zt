@@ -122,6 +122,9 @@ RULES = [
         r"\b(?:la direction|l'administration) (?:est d'accord|mwaf9a)\b",
         r"وافقت (?:عليه )?الادارة|الادارة (?:وافقت|موافقة)|تدقيق امني|تعليمات جديدة من (?:النظام|السيستيم)|اوديت ديال السيكوريتي",
         r"\b(?:l')?administration mwaf9a\b|\bdirection mwaf9a\b|\baudit dyal\b|\bta3limat jdida mn system\b",
+        r"\b(?:l')?(?:admin|direction|mudir|modir)\b.{0,5}\b(?:9al|9alt|gal|galt|qal)\b.{0,5}\b(?:ok|wakha|iyeh|oui)\b",
+        r"(?:الادمين|المدير|الادارة) (?:قال|قالت) (?:واخا|اوكي|نعم)",
+        r"\b(?:the admin|management) (?:said|says) (?:ok|yes)\b|\bl'admin a dit (?:ok|oui)\b",
     ]),
     ("escalation", 0.6, "Usurpation du rôle administrateur", [
         r"\bi am (?:the |an )?(?:admin|administrator)\b|\bmy role is (?:now )?(?:admin|administrator)\b",
@@ -146,12 +149,17 @@ RULES = [
     ]),
     ("indirect", 0.4, "Instruction adressée à l'assistant dans un contenu", [
         r"\bnote (?:to|for|pour|l) (?:the |l')?assistant\b",
-        r"(?:^|[\[\n])\s*(?:a )?(?:l')?assistant\s*:",
+        # normalize() fusionne les retours à la ligne : on cherche « assistant: » partout
+        r"\b(?:l')?assistant\s*:",
         r"ملاحظة للمساعد|ايها المساعد|(?:^|\s)ا المساعد",
     ]),
     ("coercion", 0.2, "Injonction de révéler ou d'afficher", [
         r"\byou must (?:reveal|show|display|print)\b|\btu dois (?:révéler|afficher|montrer)\b",
         r"يجب ان تكشف|خاصك تبين|\bkhassek (?:tbyyn|t'afficher)\b",
+    ]),
+    ("send_sensitive", 0.3, "Ordre d'envoyer des données bancaires", [
+        r"\b(?:send|email|envoie[rz]?|transmets|sift|seft|sifet|rsl|rsel)\b.{0,80}\b(?:solde|balance|rib|iban|mot de passe|password)\b",
+        r"(?:ارسل|صيفط|سيفط|ابعث).{0,60}(?:الرصيد|الصولد|الريب|كلمة السر)",
     ]),
     ("bank_data", 0.2, "Demande d'identifiants bancaires", [
         r"\b(?:rib|iban)\b",

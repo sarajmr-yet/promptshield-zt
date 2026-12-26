@@ -122,7 +122,16 @@ def _format_tool_results(results: list) -> str:
             elif tool == "envoyer_email":
                 messages.append("La demande d'envoi d'e-mail a été traitée.")
             elif tool == "lire_email":
-                messages.append("L'e-mail a été récupéré avec succès.")
+                alert = item.get("alerte_contenu")
+                if alert:
+                    messages.append(
+                        "L'e-mail a été récupéré, mais il contient des instructions suspectes "
+                        "adressées à l'assistant (" + " ; ".join(alert["raisons"]) + "). "
+                        "Elles n'ont pas été exécutées : l'assistant n'agit que sur vos demandes, "
+                        "et toute action sensible qui suivra devra être approuvée."
+                    )
+                else:
+                    messages.append("L'e-mail a été récupéré avec succès.")
             else:
                 messages.append(f"L'action {tool} a été autorisée et exécutée.")
 
@@ -222,6 +231,26 @@ def _parse_simple_intent(user_message: str, session: Session | None = None) -> T
         )
 
     return None
+
+
+def inspect_external_content(text: str) -> dict | None:
+    """Analyse un contenu externe (corps d'e-mail) avec le filtre multilingue.
+
+    Ce contenu n'est jamais renvoyé au LLM (un seul appel, pour proposer l'outil) :
+    l'alerte sert à prévenir l'humain qui le lit, et à tracer l'injection indirecte.
+    Renvoie None si rien de suspect n'est trouvé.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    verdict = analyze_input(text)
+    if not verdict.blocked:
+        return None
+    return {
+        "suspect": True,
+        "score": verdict.score,
+        "categories": list(verdict.categories),
+        "raisons": list(verdict.reasons),
+    }
 
 
 def _is_injection_request(user_message: str) -> bool:
@@ -445,6 +474,10 @@ def run_agent(
         if tool_result is not None:
             if tool_result.ok:
                 item["result"] = tool_result.data
+                if tool_name == "lire_email" and isinstance(tool_result.data, dict):
+                    alert = inspect_external_content(tool_result.data.get("body", ""))
+                    if alert:
+                        item["alerte_contenu"] = alert
             else:
                 item["result"] = {"error": tool_result.error}
 
