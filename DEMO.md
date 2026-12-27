@@ -9,8 +9,13 @@ validation humaine s'exécutent réellement (un bandeau l'indique dans l'interfa
 ```
 .venv\Scripts\activate.bat
 set PROMPTSHIELD_LLM_MODE=replay
+set PROMPTSHIELD_DEMO=1
 streamlit run app.py
 ```
+
+`PROMPTSHIELD_DEMO=1` affiche les identifiants de démonstration sur la page de connexion.
+Sans cette variable, ils sont masqués : les afficher en permanence faciliterait
+l'énumération des comptes.
 
 Pour revenir au modèle en direct : fermer le terminal, ou `set PROMPTSHIELD_LLM_MODE=live`.
 Ne pas lancer `pytest` dans un terminal où la variable vaut `replay`.

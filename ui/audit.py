@@ -6,15 +6,16 @@ import streamlit as st
 from common.database import get_connection
 from proxy.guard import LOG_PATH
 from proxy.output_filter import mask_sensitive_data
+from ui.components import decision_label, page_header, render, role_label, tool_label
 
 
 def show_audit(session):
-    st.title("Journal d'audit")
-    st.caption("Historique des décisions de sécurité et des exécutions.")
+    page_header("Journal d'audit", "Historique des décisions de sécurité et des exécutions.",
+                eyebrow="Traçabilité")
 
     is_admin = session.role == "administrateur"
 
-    st.markdown("### Décisions du proxy")
+    render('<div class="ps-section">Décisions du proxy</div>')
 
     decisions = []
 
@@ -31,11 +32,11 @@ def show_audit(session):
                         continue
 
                     decisions.append({
-                        "Date": entry.get("time", "Inconnue"),
+                        "Date": str(entry.get("time", "Inconnue"))[:19].replace("T", " "),
                         "Utilisateur": entry.get("user", "Inconnu"),
-                        "Rôle": entry.get("role", "Inconnu"),
-                        "Outil": entry.get("tool", "Inconnu"),
-                        "Décision": entry.get("decision", "Inconnue"),
+                        "Rôle": role_label(entry.get("role", "")),
+                        "Action": tool_label(entry.get("tool", "")),
+                        "Décision": decision_label(entry.get("decision", "")),
                         "Règle": entry.get("rule") or "—",
                         "Motif": mask_sensitive_data(entry.get("reason") or "—"),
                     })
@@ -45,14 +46,14 @@ def show_audit(session):
     if decisions:
         st.dataframe(
             list(reversed(decisions)),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
     else:
         st.info("Aucune décision disponible.")
 
     st.divider()
-    st.markdown("### Outils exécutés")
+    render('<div class="ps-section">Outils exécutés</div>')
 
     try:
         with get_connection() as conn:
@@ -89,7 +90,7 @@ def show_audit(session):
                     }
                     for row in rows
                 ],
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
         else:

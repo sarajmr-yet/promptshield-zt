@@ -4,16 +4,16 @@ import streamlit as st
 
 from common.database import get_connection
 from common.recovery import RecoveryError, generate_recovery_codes
+from ui.components import banner_html, page_header, render
 
 
 def show_account_security(session) -> None:
-    st.title("Sécurité du compte")
-    st.caption("Gérez les codes de récupération de votre propre compte.")
-    st.info(
-        "Les codes ne sont affichés qu’après leur génération. Téléchargez-les ou "
-        "copiez-les dans un endroit sûr : ils ne seront plus consultables après avoir "
-        "quitté cet écran. Une nouvelle génération invalide tous les anciens codes."
-    )
+    page_header("Sécurité du compte", "Gérez les codes de récupération de votre propre compte.",
+                eyebrow="Votre compte")
+    render(banner_html(
+        "Les codes ne sont affichés qu'après leur génération. Téléchargez-les ou copiez-les "
+        "dans un endroit sûr : ils ne seront plus consultables après avoir quitté cet écran. "
+        "Une nouvelle génération invalide tous les anciens codes.", "info", "key"))
 
     with st.form("generate_recovery_codes_form", clear_on_submit=True):
         current_password = st.text_input(
@@ -22,7 +22,7 @@ def show_account_security(session) -> None:
             max_chars=1024,
         )
         generate = st.form_submit_button(
-            "Générer / régénérer 10 codes", use_container_width=True
+            "Générer / régénérer 10 codes", width="stretch"
         )
 
     if generate:
