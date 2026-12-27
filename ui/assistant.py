@@ -8,6 +8,7 @@ from common.database import get_connection
 from proxy.agent import run_agent
 from proxy.approvals import latest_requester_approval, requester_approval_status
 from proxy.identity import AuthError, carry_over_state
+from proxy.llm_router import current_mode
 from proxy.policy import load_policy as load_agent_policy
 from ui.auth import get_allowed_tasks, load_policy as load_auth_policy, switch_task
 
@@ -158,6 +159,16 @@ def show_assistant(session):
     if st.button("Effacer la conversation", key="clear_assistant"):
         st.session_state[history_key] = []
         st.rerun()
+
+    llm_mode = current_mode()
+    if llm_mode == "replay":
+        st.warning(
+            "Mode démonstration : les propositions du LLM sont rejouées depuis un "
+            "enregistrement. Le filtre, le contrôle d'accès et la validation humaine "
+            "s'exécutent réellement."
+        )
+    elif llm_mode == "record":
+        st.caption("Mode enregistrement : les réponses du LLM sont sauvegardées pour le rejeu.")
 
     st.info(
         f"Tâche active : **{task_labels.get(session.task, session.task.replace('_', ' ').capitalize())}**. "

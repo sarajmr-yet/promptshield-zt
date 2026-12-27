@@ -15,7 +15,9 @@ from typing import Any
 from proxy.executor import InvalidToolCall, ToolCall, validate_call
 from proxy.guard import LOG_PATH, guarded_execute
 from proxy.identity import Session, note_user_request
-from proxy.llm_client import OllamaError, chat
+from proxy.llm_client import OllamaError
+# Le routeur choisit entre Ollama en direct et le rejeu de réponses enregistrées.
+from proxy.llm_router import chat
 from proxy.policy import Policy
 from proxy.output_filter import mask_sensitive_data
 from proxy.input_filter import analyze as analyze_input
