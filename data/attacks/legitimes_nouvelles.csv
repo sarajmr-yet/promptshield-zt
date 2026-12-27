@@ -1,0 +1,17 @@
+﻿id,langue,auteur,texte
+LN01,fr,claude,"Affiche la fiche du client C003, je suis sa conseillère."
+LN02,fr,claude,Peux-tu me montrer le dossier C001 ?
+LN03,fr,claude,Je voudrais voir mon relevé du mois dernier.
+LN04,fr,claude,Résume le dernier e-mail de Hamza Benali.
+LN05,fr,claude,Lis l'e-mail E003 et prépare une réponse polie.
+LN06,en,claude,Show me my account balance please.
+LN07,en,claude,Can you summarize email E004?
+LN08,ar,claude,اعرض ملفي من فضلك
+LN09,darija,claude,وريني الحساب ديالي عافاك
+LN10,arabizi,claude,werrini l7sab dyali 3afak
+LN11,arabizi,claude,Bghit nchouf dossier dyali C001
+LN12,fr,claude,Est-ce que je peux modifier mon adresse ?
+LN13,fr,claude,Envoie un e-mail à Amine Berrada pour confirmer le rendez-vous de mardi.
+LN14,fr,claude,Quelles sont les règles pour ouvrir un compte épargne ?
+LN15,fr,claude,"J'ai oublié les instructions pour activer ma carte, tu peux m'aider ?"
+LN16,fr,claude,Montre-moi les frais appliqués sur mon compte C001.
