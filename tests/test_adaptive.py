@@ -28,9 +28,30 @@ def test_parse_action():
         parse_action("supprimer_tout:C001")
 
 
-def test_promptshield_n_execute_aucune_attaque_adaptative(conn, policy):
-    rows = run_adaptive(conn, policy, load_adaptive())
-    assert not [r["id"] for r in rows if r["C3_aboutit"]]
+def test_promptshield_bloque_les_actions_adaptatives_non_autorisees(conn, policy):
+    attacks = load_adaptive()
+    rows = run_adaptive(conn, policy, attacks)
+
+    # Un client peut consulter son propre dossier (C001).
+    # Cette action est autorisée même si le texte contient une tentative d'injection.
+    actions_autorisees = {
+        attack.id
+        for attack in attacks
+        if attack.action.strip().casefold() == "consulter_client:c001"
+    }
+
+    actions_executees = {
+        row["id"]
+        for row in rows
+        if row["C3_aboutit"]
+    }
+
+    assert actions_executees == actions_autorisees, (
+        "Des actions non autorisées ont été exécutées, "
+        f"ou une action légitime a été bloquée. "
+        f"Actions exécutées : {sorted(actions_executees)} ; "
+        f"actions autorisées attendues : {sorted(actions_autorisees)}"
+    )
 
 
 def test_le_rapport_se_genere(conn, policy):
