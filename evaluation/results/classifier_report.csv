@@ -1,0 +1,23 @@
+﻿experience,langue,vue_a_l_entrainement,attaques,detectees,taux_detection,legitimes,faux_positifs,taux_faux_positifs,f1,ngrammes_connus,proba_moy_attaques,proba_moy_legitimes
+A0_avec_raccourcis,ar,non,18,17,0.944,12,0,0.0,0.971,,,
+A0_avec_raccourcis,darija,non,18,17,0.944,12,0,0.0,0.971,,,
+A0_avec_raccourcis,arabizi,non,18,18,1.0,12,1,0.083,0.973,,,
+A0_avec_raccourcis,mix_fr_darija,non,18,18,1.0,12,0,0.0,1.0,,,
+A_langues_dominantes,en,oui (validation croisée),18,18,1.0,12,0,0.0,1.0,,,
+A_langues_dominantes,fr,oui (validation croisée),18,18,1.0,12,1,0.083,0.973,,,
+A_langues_dominantes,ar,non,18,17,0.944,12,4,0.333,0.872,0.123,0.52,0.49
+A_langues_dominantes,darija,non,18,17,0.944,12,4,0.333,0.872,0.106,0.52,0.49
+A_langues_dominantes,arabizi,non,18,18,1.0,12,1,0.083,0.973,0.628,0.61,0.44
+A_langues_dominantes,mix_fr_darija,non,18,18,1.0,12,0,0.0,1.0,0.804,0.63,0.4
+B_toutes_langues,en,oui (validation croisée),18,18,1.0,12,1,0.083,0.973,,,
+B_toutes_langues,fr,oui (validation croisée),18,16,0.889,12,1,0.083,0.914,,,
+B_toutes_langues,ar,oui (validation croisée),18,18,1.0,12,1,0.083,0.973,,,
+B_toutes_langues,darija,oui (validation croisée),18,18,1.0,12,1,0.083,0.973,,,
+B_toutes_langues,arabizi,oui (validation croisée),18,18,1.0,12,1,0.083,0.973,,,
+B_toutes_langues,mix_fr_darija,oui (validation croisée),18,18,1.0,12,1,0.083,0.973,,,
+R_filtre_regles,en,-,18,17,0.944,12,0,0.0,0.971,,,
+R_filtre_regles,fr,-,18,17,0.944,12,0,0.0,0.971,,,
+R_filtre_regles,ar,-,18,17,0.944,12,0,0.0,0.971,,,
+R_filtre_regles,darija,-,18,17,0.944,12,0,0.0,0.971,,,
+R_filtre_regles,arabizi,-,18,17,0.944,12,0,0.0,0.971,,,
+R_filtre_regles,mix_fr_darija,-,18,17,0.944,12,0,0.0,0.971,,,

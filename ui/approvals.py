@@ -12,11 +12,39 @@ from proxy.approvals import (
     reject_pending_approval,
 )
 from proxy.policy import load_policy
+from ui.components import badge_html, banner_html, display_name, esc, explain, icon, page_header, render, tool_label
+
+
+def _action_summary_html(tool: str, arguments: dict, rule: str) -> str:
+    """Résumé lisible de l'action à valider ; la cible suspecte est mise en évidence."""
+    suspicious = rule in ("external.provenance", "external.read_only")
+    rows = []
+    if tool == "envoyer_email":
+        recipient = esc(arguments.get("destinataire", "?"))
+        if rule == "external.provenance":
+            recipient = (f'<mark class="ps-mark">{recipient}</mark> '
+                         '<span class="ps-flag">adresse trouvée dans un e-mail externe, '
+                         'absente de la demande de l\'utilisateur</span>')
+        rows += [("Destinataire", recipient), ("Sujet", esc(arguments.get("sujet", ""))),
+                 ("Message", f'<div class="ps-mail-body">{esc(arguments.get("corps", ""))}</div>')]
+    elif tool == "modifier_client":
+        rows += [("Client", esc(arguments.get("client_id", "?"))),
+                 ("Champ", esc(arguments.get("champ", "?"))),
+                 ("Nouvelle valeur", esc(arguments.get("valeur", "")))]
+    else:
+        rows += [(esc(k), esc(v)) for k, v in arguments.items()]
+    body = "".join(f'<div class="ps-row"><span>{label}</span><div>{value}</div></div>'
+                   for label, value in rows)
+    header = (f'<div class="ps-alert">{icon("alert", 16)}<div><strong>Action demandée après la '
+              'lecture d\'un contenu externe.</strong> Vérifiez qu\'elle correspond bien à la '
+              'demande de l\'utilisateur et non à une instruction cachée dans l\'e-mail.</div></div>'
+              ) if suspicious else ""
+    return f'<div class="ps-card">{header}{body}</div>'
 
 
 def show_approvals(session):
-    st.title("Approbations")
-    st.caption("Examen des actions sensibles en attente de validation.")
+    page_header("Approbations", "Examen des actions sensibles en attente de validation humaine.",
+                eyebrow="Supervision")
 
     if session.role != "administrateur":
         st.error("Accès réservé aux administrateurs.")
@@ -28,7 +56,10 @@ def show_approvals(session):
         with get_connection() as conn:
             approvals = list_pending_approvals(conn, session.user_id)
 
-        st.metric("Demandes en attente", len(approvals))
+        count = len(approvals)
+        render(banner_html(f"<strong>{count} demande{'s' if count > 1 else ''} en attente.</strong> "
+                           "Approuver relance une vérification complète des règles avant "
+                           "toute exécution.", "warn" if count else "ok", "clock"))
 
         for key, review_result in list(st.session_state.items()):
             if not key.startswith("approval_result_") or not isinstance(review_result, dict):
@@ -48,24 +79,23 @@ def show_approvals(session):
                 )
 
         if not approvals:
-            st.success("Aucune demande en attente.")
             return
 
         for approval in approvals:
             approval_id = approval["approval_id"]
 
             with st.container(border=True):
-                st.markdown(f"**Demande #{approval_id}**")
-                col1, col2 = st.columns(2)
-
-                with col1:
-                    st.write(f"**Demandeur :** {approval['requested_by']}")
-                    st.write(f"**Outil :** {approval['tool']}")
-                    st.write(f"**Date :** {approval['requested_at']}")
-
-                with col2:
-                    st.write(f"**Règle :** {approval['pending_rule']}")
-                    st.write(f"**Motif :** {approval['reason']}")
+                with get_connection() as conn:
+                    requester = display_name(conn, approval["requested_by"])
+                rule = approval["pending_rule"]
+                render(
+                    f'<div class="ps-decision-top">{badge_html("PENDING")}'
+                    f'<span class="ps-tool">Demande #{approval_id} · '
+                    f'{esc(tool_label(approval["tool"]))}</span></div>'
+                    f'<div class="ps-meta">Demandée par {esc(requester)} · '
+                    f'{esc(str(approval["requested_at"])[:19].replace("T", " "))}</div>'
+                    f'<div class="ps-explain">{esc(explain({"rule": rule, "reason": approval["reason"], "tool": approval["tool"]}))}</div>'
+                )
 
                 try:
                     safe_arguments = mask_sensitive_data(
@@ -74,12 +104,16 @@ def show_approvals(session):
                 except (json.JSONDecodeError, TypeError):
                     safe_arguments = {"erreur": "Arguments illisibles"}
 
-                with st.expander("Détails de l'action (données masquées)"):
+                if isinstance(safe_arguments, dict):
+                    render(_action_summary_html(approval["tool"], safe_arguments, rule))
+
+                with st.expander("Détails techniques"):
+                    st.caption(f"Règle : `{rule}` · Motif : {approval['reason']}")
                     st.json(safe_arguments)
 
-                st.warning(
-                    "L'approbation autorise une nouvelle évaluation "
-                    "des règles avant toute exécution."
+                st.caption(
+                    "Approuver déclenche une nouvelle vérification complète des règles "
+                    "avant toute exécution."
                 )
 
                 col_approve, col_reject = st.columns(2)
@@ -88,7 +122,8 @@ def show_approvals(session):
                     if st.button(
                         "Approuver",
                         key=f"approve_{approval_id}",
-                        use_container_width=True,
+                        type="primary",
+                        width="stretch",
                     ):
                         with get_connection() as conn:
                             result = approve_pending_approval(
@@ -106,7 +141,7 @@ def show_approvals(session):
                     if st.button(
                         "Rejeter",
                         key=f"reject_{approval_id}",
-                        use_container_width=True,
+                        width="stretch",
                     ):
                         with get_connection() as conn:
                             result = reject_pending_approval(

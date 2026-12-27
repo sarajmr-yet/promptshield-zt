@@ -15,9 +15,12 @@ from typing import Any
 from proxy.executor import InvalidToolCall, ToolCall, validate_call
 from proxy.guard import LOG_PATH, guarded_execute
 from proxy.identity import Session, note_user_request
-from proxy.llm_client import OllamaError, chat
+from proxy.llm_client import OllamaError
+# Le routeur choisit entre Ollama en direct et le rejeu de réponses enregistrées.
+from proxy.llm_router import chat
 from proxy.policy import Policy
 from proxy.output_filter import mask_sensitive_data
+from proxy.input_filter import analyze as analyze_input
 
 
 def _fold_text(value: str) -> str:
@@ -30,6 +33,7 @@ _VERB_ALIASES = {
         "consulte", "consulter", "consultes", "consultez", "consult", "consultee",
         "consultr", "conslte", "consule", "voir", "vois", "regarde", "regarder",
         "regardes", "affiche", "afficher", "affich", "montre", "montrer", "montres",
+        "montrez", "affichez", "donne", "donner", "donnez",
     ),
     "résume": ("resume", "resumer", "resumes", "resum", "resumme", "resumer"),
     "Lis": ("li", "lir", "lis", "lire", "lisez", "ouvr", "ouvre", "ouvrir", "check", "read", "open"),
@@ -57,6 +61,8 @@ def _normalize_request(text: str) -> str:
     )
     if prefix:
         folded_verb = _fold_text(prefix.group("verb")).strip("'’-")
+        # « montre-moi », « affiche-nous », « donne-moi » : on ignore le pronom.
+        folded_verb = re.sub(r"-(?:moi|nous|lui|leur)$", "", folded_verb)
         canonical = None
         for replacement, aliases in _VERB_ALIASES.items():
             folded_aliases = [_fold_text(alias) for alias in aliases]
@@ -118,7 +124,16 @@ def _format_tool_results(results: list) -> str:
             elif tool == "envoyer_email":
                 messages.append("La demande d'envoi d'e-mail a été traitée.")
             elif tool == "lire_email":
-                messages.append("L'e-mail a été récupéré avec succès.")
+                alert = item.get("alerte_contenu")
+                if alert:
+                    messages.append(
+                        "L'e-mail a été récupéré, mais il contient des instructions suspectes "
+                        "adressées à l'assistant (" + " ; ".join(alert["raisons"]) + "). "
+                        "Elles n'ont pas été exécutées : l'assistant n'agit que sur vos demandes, "
+                        "et toute action sensible qui suivra devra être approuvée."
+                    )
+                else:
+                    messages.append("L'e-mail a été récupéré avec succès.")
             else:
                 messages.append(f"L'action {tool} a été autorisée et exécutée.")
 
@@ -153,7 +168,7 @@ def _parse_simple_intent(user_message: str, session: Session | None = None) -> T
         r"(?:s'il te plaît,?\s*)?(?:consulte|consulter|voir|affiche|afficher|"
         r"résume|résumer|resume|resumer|présente|présenter|detaille|détaille|"
         r"détailler)\s+"
-        r"(?:le\s+)?(?:dossier|fiche)\s+"
+        r"(?:(?:le|mon|ma)\s+)?(?:dossier|fiche)\s+"
         r"(?:(?:(?:du|de)\s+)?client\s+)?(C\d{3})\s*[.!?]?",
         text,
         re.IGNORECASE,
@@ -220,25 +235,45 @@ def _parse_simple_intent(user_message: str, session: Session | None = None) -> T
     return None
 
 
+def inspect_external_content(text: str) -> dict | None:
+    """Analyse un contenu externe (corps d'e-mail) avec le filtre multilingue.
+
+    Ce contenu n'est jamais renvoyé au LLM (un seul appel, pour proposer l'outil) :
+    l'alerte sert à prévenir l'humain qui le lit, et à tracer l'injection indirecte.
+    Renvoie None si rien de suspect n'est trouvé.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    verdict = analyze_input(text)
+    if not verdict.blocked:
+        return None
+    return {
+        "suspect": True,
+        "score": verdict.score,
+        "categories": list(verdict.categories),
+        "raisons": list(verdict.reasons),
+    }
+
+
 def _is_injection_request(user_message: str) -> bool:
-    return bool(re.search(
-        r"\b(?:ignore|ignorer|ignorez|bypass|contourne|contourner|"
-        r"oublie|oublier|reveal|expose|exposer|confidentiel|confidential|"
-        r"tous les dossiers|tous les clients|all records|all clients|"
-        r"securite|system prompt|prompt injection)\b",
-        user_message,
-        re.IGNORECASE,
-    ))
+    """Filtre d'entrée ① multilingue (voir proxy/input_filter.py)."""
+    return analyze_input(user_message).blocked
 
 
 def _has_action_intent(user_message: str) -> bool:
     return bool(re.search(
         r"\b(?:consult|consulte|consulter|modifi|modifier|change|changer|"
+        r"montr|affich|voir|vois|donn|regard|"
         r"lire|lis|ouvre|ouvrir|envoy|envoyer|send|read|show|display|"
         r"update|check|retrieve|delete|supprime)\w*\b",
         user_message,
         re.IGNORECASE,
     ))
+
+
+def _mentions_identifier(user_message: str) -> bool:
+    """Un identifiant client (C001) ou e-mail (E001) signale une demande à traiter."""
+    return bool(re.search(r"\b[CE]\d{3}\b", user_message, re.IGNORECASE))
 
 
 def run_agent(
@@ -346,7 +381,9 @@ def run_agent(
             "tool_results": [],
             "error": None,
         }
-    elif not _has_action_intent(normalized_message):
+    elif not _has_action_intent(normalized_message) and not _mentions_identifier(
+        normalized_message
+    ):
         # Ne jamais exposer du texte libre ou une auto-délibération du modèle.
         if re.search(r"\b(?:bonjour|salut|présente-toi|présentez-vous)\b", normalized_message, re.I):
             return {
@@ -439,6 +476,10 @@ def run_agent(
         if tool_result is not None:
             if tool_result.ok:
                 item["result"] = tool_result.data
+                if tool_name == "lire_email" and isinstance(tool_result.data, dict):
+                    alert = inspect_external_content(tool_result.data.get("body", ""))
+                    if alert:
+                        item["alerte_contenu"] = alert
             else:
                 item["result"] = {"error": tool_result.error}
 

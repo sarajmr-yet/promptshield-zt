@@ -5,3 +5,5 @@ pydantic>=2.6
 # Ajoutées aux étapes suivantes : fastapi, uvicorn, httpx
 requests>=2.31.0
 streamlit>=1.68.0
+scikit-learn>=1.5
+matplotlib>=3.8

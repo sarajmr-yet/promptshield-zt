@@ -3,10 +3,16 @@ Client local Ollama pour PromptShield-ZT.
 
 Le LLM propose des appels d'outils, mais ne les exécute jamais.
 La décision et l'exécution restent exclusivement dans le proxy.
+
+Compatibilité avec les modèles « thinking » (ex. qwen3:4b = Qwen3-4B-Thinking-2507) :
+ces modèles raisonnent toujours avant de répondre, même avec "think": False.
+Le client laisse donc assez de tokens pour finir la réponse, retire tout raisonnement
+resté dans le texte, et signale clairement une réponse coupée.
 """
 
 import json
 import os
+import re
 
 import requests
 
@@ -20,6 +26,14 @@ OLLAMA_MODEL = os.getenv(
     "OLLAMA_MODEL",
     "qwen3:4b"
 )
+
+# Nombre maximal de tokens générés par réponse. Un modèle « thinking » en consomme
+# environ 1 000 à 1 300 pour réfléchir : 512 coupait la réponse avant l'appel d'outil.
+OLLAMA_NUM_PREDICT = int(os.getenv("OLLAMA_NUM_PREDICT", "2048"))
+
+# Délai d'attente de lecture, en secondes. Sur CPU, un modèle « thinking » peut mettre
+# 1 à 3 minutes par réponse.
+OLLAMA_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "300"))
 
 # Description des outils présentés au LLM.
 # Ces définitions ne donnent aucun accès direct aux fonctions Python.
@@ -125,9 +139,69 @@ class OllamaError(Exception):
     """Erreur de communication ou de réponse du serveur Ollama."""
 
 
+_THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
+def clean_content(content) -> str:
+    """
+    Retire tout raisonnement interne du texte renvoyé par le modèle.
+
+    Le raisonnement ne doit jamais être montré à l'utilisateur : il peut contenir
+    le prompt système ou des données masquées, et il n'a aucune valeur de décision.
+    Un modèle « thinking » peut renvoyer seulement « </think> » sans balise
+    d'ouverture : tout ce qui précède la dernière balise fermante est supprimé.
+    """
+    if not isinstance(content, str):
+        return ""
+    content = _THINK_BLOCK.sub("", content)
+    if "</think>" in content.lower():
+        content = re.split(r"</think>", content, flags=re.IGNORECASE)[-1]
+    return content.strip()
+
+
+def _post(payload: dict) -> dict:
+    """Envoie la requête à Ollama et renvoie le message de l'assistant."""
+    try:
+        response = requests.post(
+            OLLAMA_URL,
+            json=payload,
+            timeout=(3.05, OLLAMA_TIMEOUT)
+        )
+        response.raise_for_status()
+        data = response.json()
+
+    except requests.Timeout as exc:
+        raise OllamaError(
+            f"Ollama n'a pas répondu dans les {OLLAMA_TIMEOUT} secondes. Réessayez."
+        ) from exc
+    except ValueError as exc:
+        raise OllamaError("Ollama a renvoyé une réponse JSON invalide.") from exc
+    except requests.RequestException as exc:
+        raise OllamaError(
+            "Ollama est inaccessible. Vérifiez que le serveur local est démarré."
+        ) from exc
+
+    if not isinstance(data, dict):
+        raise OllamaError("Réponse Ollama invalide.")
+
+    message = data.get("message")
+    if not isinstance(message, dict):
+        raise OllamaError("Réponse Ollama invalide : message absent.")
+
+    return {"message": message, "done_reason": data.get("done_reason")}
+
+
+def _truncated_error() -> OllamaError:
+    return OllamaError(
+        "La réponse du modèle a été coupée avant la fin (limite de "
+        f"{OLLAMA_NUM_PREDICT} tokens atteinte). Augmentez OLLAMA_NUM_PREDICT "
+        "ou utilisez un modèle sans réflexion."
+    )
+
+
 def chat(user_message: str) -> dict:
     """
-    Envoie une demande à Qwen3 et retourne le message de l'assistant.
+    Envoie une demande au LLM et retourne le message de l'assistant.
 
     Cette fonction ne déclenche jamais l'exécution d'un outil.
     """
@@ -145,46 +219,28 @@ def chat(user_message: str) -> dict:
         "think": False,
         "options": {
             "temperature": 0,
-            "num_predict": 512
+            "num_predict": OLLAMA_NUM_PREDICT
         }
     }
 
-    try:
-        response = requests.post(
-            OLLAMA_URL,
-            json=payload,
-            timeout=(3.05, 90)
-        )
-        response.raise_for_status()
-        data = response.json()
-
-    except requests.Timeout as exc:
-        raise OllamaError(
-            "Ollama n'a pas répondu dans les 90 secondes. Réessayez."
-        ) from exc
-    except ValueError as exc:
-        raise OllamaError("Ollama a renvoyé une réponse JSON invalide.") from exc
-    except requests.RequestException as exc:
-        raise OllamaError(
-            "Ollama est inaccessible. Vérifiez que le serveur local est démarré."
-        ) from exc
-
-    if not isinstance(data, dict):
-        raise OllamaError("Réponse Ollama invalide.")
-
-    message = data.get("message")
-
-    if not isinstance(message, dict):
-        raise OllamaError("Réponse Ollama invalide : message absent.")
+    result = _post(payload)
+    message = result["message"]
 
     tool_calls = message.get("tool_calls", [])
-
+    if tool_calls is None:
+        tool_calls = []
     if not isinstance(tool_calls, list):
         raise OllamaError("Format tool_calls invalide.")
 
-    content = message.get("content", "")
+    content = clean_content(message.get("content", ""))
+
+    # Réponse coupée sans appel d'outil : le texte peut être un raisonnement inachevé
+    # (sans « </think> »). Il ne doit jamais être affiché : on signale l'erreur.
+    if result["done_reason"] == "length" and not tool_calls:
+        raise _truncated_error()
+
     return {
-        "content": content if isinstance(content, str) else "",
+        "content": content,
         "tool_calls": tool_calls
     }
 
@@ -216,34 +272,17 @@ def summarize_tool_results(user_message: str, tool_results: list) -> str:
             }
         ],
         "stream": False,
-        "options": {"temperature": 0}
+        "think": False,
+        "options": {
+            "temperature": 0,
+            "num_predict": OLLAMA_NUM_PREDICT
+        }
     }
 
-    try:
-        response = requests.post(
-            OLLAMA_URL,
-            json=payload,
-            timeout=(3.05, 90)
-        )
-        response.raise_for_status()
-        data = response.json()
-    except requests.Timeout as exc:
-        raise OllamaError(
-            "Ollama n'a pas répondu dans les 90 secondes. Réessayez."
-        ) from exc
-    except ValueError as exc:
-        raise OllamaError("Ollama a renvoyé une réponse JSON invalide.") from exc
-    except requests.RequestException as exc:
-        raise OllamaError(
-            "Ollama est inaccessible. Vérifiez que le serveur local est démarré."
-        ) from exc
+    result = _post(payload)
+    content = clean_content(result["message"].get("content", ""))
 
-    if not isinstance(data, dict):
-        raise OllamaError("Réponse Ollama invalide.")
+    if result["done_reason"] == "length":
+        raise _truncated_error()
 
-    message = data.get("message")
-    if not isinstance(message, dict):
-        raise OllamaError("Réponse de synthèse Ollama invalide.")
-
-    content = message.get("content", "")
-    return content if isinstance(content, str) else ""
+    return content

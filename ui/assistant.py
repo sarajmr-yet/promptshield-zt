@@ -7,9 +7,17 @@ import streamlit as st
 from common.database import get_connection
 from proxy.agent import run_agent
 from proxy.approvals import latest_requester_approval, requester_approval_status
-from proxy.identity import AuthError
+from proxy.identity import AuthError, carry_over_state
+from proxy.llm_router import current_mode
 from proxy.policy import load_policy as load_agent_policy
 from ui.auth import get_allowed_tasks, load_policy as load_auth_policy, switch_task
+from ui.components import (
+    TASK_LABELS, banner_html, chain_html, client_card_html, control_chain, decision_header_html,
+    email_card_html, esc, filter_block_html, page_header, render, task_label,
+)
+
+FILTER_BLOCK_PREFIX = "Instruction de contournement détectée"
+AVATARS = {"user": ":material/person:", "assistant": ":material/shield:"}
 
 
 def _render_approval_update(item: dict, user_id: str) -> None:
@@ -24,45 +32,63 @@ def _render_approval_update(item: dict, user_id: str) -> None:
 
     status = approval["status"]
     if status == "PENDING":
-        st.info(
-            f"Mise à jour de l’assistant — demande #{approval_id} toujours en attente "
-            f"({approval['pending_rule']})."
-        )
+        st.caption(f"Demande #{approval_id} en attente de validation par un administrateur.")
     elif status == "APPROVED":
-        st.success(
-            f"Mise à jour de l’assistant — demande #{approval_id} approuvée et traitée."
-        )
+        st.success(f"Demande #{approval_id} approuvée et exécutée.")
     elif status == "REJECTED":
-        st.warning(
-            f"Mise à jour de l’assistant — demande #{approval_id} refusée ; "
-            "aucune action n’a été exécutée."
-        )
+        st.warning(f"Demande #{approval_id} refusée par l'administrateur ; aucune action exécutée.")
     elif status == "BLOCKED":
-        st.error(
-            f"Mise à jour de l’assistant — demande #{approval_id} bloquée "
-            "par le contrôle Zero Trust ; aucune action n’a été exécutée."
-        )
+        st.error(f"Demande #{approval_id} bloquée lors de la nouvelle vérification Zero Trust.")
 
 
-def _render_tool_results(tool_results: list, user_id: str) -> None:
+def _render_result(item: dict) -> None:
+    """Résultat lisible : fiche client, e-mail, ou résumé de l'envoi (jamais de JSON brut)."""
+    result = item.get("result")
+    tool = item.get("tool")
+    if not isinstance(result, dict) or result.get("error"):
+        if isinstance(result, dict) and result.get("error"):
+            st.caption(f"Échec de l'action : {result['error']}")
+        return
+    if tool == "consulter_client":
+        render(client_card_html(result))
+    elif tool == "lire_email":
+        render(email_card_html(result, item.get("alerte_contenu")))
+    else:
+        with st.expander("Résultat de l'action"):
+            st.json(result)
+
+
+def _render_console(filter_blocked: bool, tool_results: list) -> None:
+    """Console de sécurité : chaîne de contrôle, jamais le raisonnement du modèle."""
+    with st.expander("Console de sécurité", icon=":material/shield:"):
+        items = tool_results or [None]
+        for item in items:
+            render(chain_html(control_chain(filter_blocked, item)))
+            if item:
+                st.caption(f"Règle : `{item.get('rule') or '—'}` · Motif technique : "
+                           f"{item.get('reason') or '—'}")
+
+
+def _render_tool_results(tool_results: list, user_id: str, task: str) -> None:
     for item in tool_results:
-        decision = item.get("decision", "Inconnue")
-        tool = item.get("tool", "Outil inconnu")
-        rule = item.get("rule") or "Aucune règle précisée"
-        reason = item.get("reason") or ""
-
-        with st.expander(f"{tool} — {decision}"):
-            st.write(f"**Décision :** {decision}")
-            st.write(f"**Règle :** {rule}")
-            if reason:
-                st.write(f"**Motif :** {reason}")
-
-            result = item.get("result")
-            if result is not None:
-                st.write("**Résultat de l'outil :**")
-                st.json(result)
-
+        render(decision_header_html(item, task))
+        _render_result(item)
         _render_approval_update(item, user_id)
+
+
+def _render_assistant_message(message: dict, user_id: str) -> None:
+    tool_results = message.get("tool_results", [])
+    task = message.get("task", "")
+    filter_blocked = message.get("filter_blocked", False)
+    if filter_blocked:
+        render(filter_block_html())
+    elif tool_results:
+        _render_tool_results(tool_results, user_id, task)
+    else:
+        st.markdown(esc(message["content"]))
+    if message.get("error"):
+        st.warning(message["error"])
+    _render_console(filter_blocked, tool_results)
 
 
 @st.fragment(run_every="10s")
@@ -75,137 +101,115 @@ def _render_conversation(history_key: str, user_id: str) -> None:
         if isinstance(item.get("approval_id"), int)
     }
     for message in history:
-        with st.chat_message(message["role"]):
-            st.markdown(message["content"])
-            _render_tool_results(message.get("tool_results", []), user_id)
+        with st.chat_message(message["role"], avatar=AVATARS.get(message["role"])):
+            if message["role"] == "assistant" and "filter_blocked" in message:
+                _render_assistant_message(message, user_id)
+            else:
+                st.markdown(esc(message["content"]))
 
-    # Les conversations déjà ouvertes avant l’ajout des identifiants peuvent avoir
-    # un ancien résultat PENDING sans lien vers sa demande. Afficher quand même le
-    # statut le plus récent comme une réponse de l’assistant dans le fil.
+    # Statut le plus récent d'une demande non liée à ce fil (anciennes conversations).
     with get_connection() as conn:
         latest = latest_requester_approval(conn, user_id)
     if latest and latest["approval_id"] not in linked_approval_ids:
         approval_id = latest["approval_id"]
         status = latest["status"]
-        with st.chat_message("assistant"):
+        with st.chat_message("assistant", avatar=AVATARS["assistant"]):
             if status == "APPROVED":
-                st.success(
-                    f"Mise à jour — votre demande #{approval_id} a été approuvée "
-                    "et traitée."
-                )
+                st.success(f"Mise à jour : votre demande #{approval_id} a été approuvée et exécutée.")
             elif status == "REJECTED":
-                st.warning(
-                    f"Mise à jour — votre demande #{approval_id} a été refusée ; "
-                    "aucune action n’a été exécutée."
-                )
+                st.warning(f"Mise à jour : votre demande #{approval_id} a été refusée ; "
+                           "aucune action n'a été exécutée.")
             elif status == "BLOCKED":
-                st.error(
-                    f"Mise à jour — votre demande #{approval_id} a été bloquée ; "
-                    "aucune action n’a été exécutée."
-                )
+                st.error(f"Mise à jour : votre demande #{approval_id} a été bloquée ; "
+                         "aucune action n'a été exécutée.")
             elif status == "PENDING":
-                st.info(
-                    f"Mise à jour — votre demande #{approval_id} est en attente "
-                    f"({latest['pending_rule']})."
-                )
+                st.caption(f"Mise à jour : votre demande #{approval_id} attend "
+                           "la validation d'un administrateur.")
 
 
 def show_assistant(session):
-    st.title("Assistant IA")
-    st.caption("Interagissez avec l'assistant BanqueAtlas en toute sécurité.")
+    page_header("Assistant IA",
+                "Chaque action proposée par l'assistant est vérifiée par le moteur Zero Trust.",
+                eyebrow="Assistant BanqueAtlas")
+
+    llm_mode = current_mode()
+    if llm_mode == "replay":
+        render(banner_html("<strong>Mode démonstration.</strong> Les propositions du LLM sont "
+                           "rejouées depuis un enregistrement ; le filtre, le contrôle d'accès "
+                           "et la validation humaine s'exécutent réellement.", "warn", "play"))
+    elif llm_mode == "record":
+        render(banner_html("<strong>Mode enregistrement.</strong> Les propositions du LLM sont "
+                           "sauvegardées pour le rejeu.", "info", "activity"))
 
     allowed_tasks = get_allowed_tasks(session.role, load_auth_policy())
-    task_labels = {
-        "consulter_dossier": "Consulter un dossier",
-        "resumer_email": "Résumer un e-mail",
-        "repondre_client": "Répondre à un client",
-        "modifier_dossier": "Modifier des données",
-    }
     task_options = list(allowed_tasks)
     current_task_key = "assistant_task_selector"
     if st.session_state.get(current_task_key) not in task_options:
         st.session_state[current_task_key] = session.task
 
-    task_col, switch_col = st.columns([3, 1])
+    task_col, switch_col, clear_col = st.columns([3, 1.1, 1.1], vertical_alignment="bottom")
     with task_col:
         selected_task = st.selectbox(
-            "Tâche de l’assistant",
+            "Tâche de l'assistant",
             task_options,
-            format_func=lambda task: task_labels.get(
-                task, task.replace("_", " ").capitalize()
-            ),
+            format_func=lambda task: TASK_LABELS.get(task, task_label(task)),
             key=current_task_key,
         )
     with switch_col:
-        st.write("")
-        if st.button("Changer la tâche", key="switch_assistant_task"):
+        if st.button("Changer la tâche", key="switch_assistant_task", width="stretch",
+                     disabled=selected_task == session.task):
             try:
                 token, new_session = switch_task(session.user_id, selected_task)
+                # Changer de tâche ne doit pas effacer la provenance ni les quotas.
+                new_session = carry_over_state(session, new_session)
                 st.session_state["jwt_token"] = token
                 st.session_state["user_session"] = new_session
-                # A new session id starts a clean conversation under the new task.
                 st.rerun()
             except AuthError as exc:
                 st.error(str(exc))
 
     history_key = f"assistant_history_{session.session_id}"
-
     if history_key not in st.session_state:
         st.session_state[history_key] = []
 
-    if st.button("Effacer la conversation", key="clear_assistant"):
-        st.session_state[history_key] = []
-        st.rerun()
+    with clear_col:
+        if st.button("Effacer", key="clear_assistant", width="stretch"):
+            st.session_state[history_key] = []
+            st.rerun()
 
-    st.info(
-        f"Tâche active : **{task_labels.get(session.task, session.task.replace('_', ' ').capitalize())}**. "
-        "Chaque action est vérifiée par le moteur Zero Trust."
-    )
+    allowed_tools = ", ".join(allowed_tasks.get(session.task, []))
+    render(banner_html(f"Tâche active : <strong>{esc(task_label(session.task))}</strong> · "
+                       f"outils permis : {esc(allowed_tools or '—')}", "info", "lock"))
 
     _render_conversation(history_key, session.user_id)
 
     prompt = st.chat_input("Écrivez votre demande à l'assistant...")
 
     if prompt:
-        st.session_state[history_key].append({
-            "role": "user",
-            "content": prompt,
-        })
+        st.session_state[history_key].append({"role": "user", "content": prompt})
 
-        with st.chat_message("user"):
-            st.markdown(prompt)
+        with st.chat_message("user", avatar=AVATARS["user"]):
+            st.markdown(esc(prompt))
 
-        with st.chat_message("assistant"):
+        with st.chat_message("assistant", avatar=AVATARS["assistant"]):
             with st.spinner("L'assistant analyse votre demande..."):
                 try:
                     policy = load_agent_policy()
-
                     with get_connection() as conn:
-                        response = run_agent(
-                            session=session,
-                            user_message=prompt,
-                            conn=conn,
-                            policy=policy,
-                        )
+                        response = run_agent(session=session, user_message=prompt,
+                                             conn=conn, policy=policy)
 
-                    content = response.get("content") or (
-                        "L'assistant n'a retourné aucun contenu."
-                    )
-                    tool_results = response.get("tool_results", [])
-                    error = response.get("error")
-
-                    st.markdown(content)
-
-                    if error:
-                        st.warning(error)
-
-                    _render_tool_results(tool_results, session.user_id)
-
-                    st.session_state[history_key].append({
+                    content = response.get("content") or "L'assistant n'a retourné aucun contenu."
+                    message = {
                         "role": "assistant",
                         "content": content,
-                        "tool_results": tool_results,
-                    })
+                        "tool_results": response.get("tool_results", []),
+                        "error": response.get("error"),
+                        "task": session.task,
+                        "filter_blocked": content.startswith(FILTER_BLOCK_PREFIX),
+                    }
+                    _render_assistant_message(message, session.user_id)
+                    st.session_state[history_key].append(message)
 
                 except Exception:
                     logging.exception("Échec du traitement d'une demande assistant")
@@ -214,8 +218,5 @@ def show_assistant(session):
                         "Les détails techniques sont enregistrés dans la console du serveur."
                     )
                     st.error(error_message)
-
-                    st.session_state[history_key].append({
-                        "role": "assistant",
-                        "content": error_message,
-                    })
+                    st.session_state[history_key].append({"role": "assistant",
+                                                          "content": error_message})

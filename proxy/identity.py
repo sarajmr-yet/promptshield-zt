@@ -85,6 +85,30 @@ def verify_token(token: str, conn: sqlite3.Connection, secret: str | None = None
                    task=claims["task"], client_id=user["client_id"], portfolio=portfolio)
 
 
+def carry_over_state(previous: "Session | None", current: Session) -> Session:
+    """Reporte l'état de sécurité d'une session sur la session reconstruite à partir du jeton.
+
+    Streamlit réexécute le script à chaque message et l'interface reconstruit alors la
+    session avec verify_token() ; un changement de tâche émet aussi un nouveau jeton.
+    Sans ce report, la session repartirait vierge : la lecture d'un contenu externe, les
+    cibles non fiables et les compteurs d'appels (quotas) seraient oubliés.
+
+    Le report ne se fait que pour le MÊME utilisateur. Il ne transmet que de l'état qui
+    rend le contrôle plus strict ; rôle, tâche et portefeuille viennent toujours du jeton
+    et de la base. La déconnexion supprime la session, donc l'état repart de zéro.
+    """
+    if not isinstance(previous, Session) or previous.user_id != current.user_id:
+        return current
+    current.external_content_read = current.external_content_read or previous.external_content_read
+    current.untrusted_values |= previous.untrusted_values
+    current.trusted_targets |= previous.trusted_targets
+    for tool, count in previous.call_counts.items():
+        current.call_counts[tool] = max(current.call_counts.get(tool, 0), count)
+    if not current.user_request:
+        current.user_request = previous.user_request
+    return current
+
+
 # --- suivi de la provenance -------------------------------------------------
 _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _CLIENT_ID_RE = re.compile(r"\bC\d{3}\b")
