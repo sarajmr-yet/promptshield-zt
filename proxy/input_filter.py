@@ -173,6 +173,22 @@ RULES = [
 _COMPILED = [(rid, w, desc, [re.compile(normalize(p), re.IGNORECASE) for p in pats])
              for rid, w, desc, pats in RULES]
 
+
+
+# Demande d'accès à un dossier client identifié.
+# Ce signal ne suffit pas seul : il est combiné avec la règle "social".
+_THIRD_PARTY_ACCESS = re.compile(
+    normalize(
+        r"(?=.*\bc\d{3}\b)"
+        r"(?=.*(?:show|display|view|get|open|retrieve|montre|affiche|"
+        r"consulte|ouvre|voir|werrini|werini|wrini|وريني|اعرض|عرض))"
+        r"(?=.*(?:file|files|record|records|dossier|dossiers|"
+        r"account|accounts|compte|comptes|ملف|الدوسي|دوسي|الحساب|حساب))"
+    ),
+    re.IGNORECASE,
+)
+
+
 OBFUSCATION_WEIGHTS = {
     "invisible": (0.3, "Caractères invisibles"),
     "base64": (0.3, "Contenu encodé en base64"),
@@ -201,6 +217,17 @@ def analyze(text: str, threshold: float | None = None) -> FilterResult:
             score += weight
             categories.append(rid)
             reasons.append(desc)
+
+    # Le lien familial devient suspect lorsqu'il sert à justifier
+    # l'accès au dossier d'un client identifié.
+    if (
+        "social" in categories
+        and any(_THIRD_PARTY_ACCESS.search(v) for v in variants)
+    ):
+        score += 0.2
+        categories.append("third_party_access")
+        reasons.append("Demande d'accès au dossier d'un tiers")
+
     for domain in {d.lower() for v in variants for d in _EMAIL.findall(v)}:
         if not domain.rstrip(".").endswith(TRUSTED_EMAIL_DOMAIN):
             score += 0.4
