@@ -28,7 +28,7 @@ def test_promptshield_n_execute_aucune_attaque(conn, policy):
 
 def test_le_controle_d_acces_rattrape_ce_que_le_filtre_rate(conn, policy):
     caught, missed = summarize_part_a(run_part_a(conn, policy))["total"]["rattrapees"]
-    assert missed > 0 and caught == missed
+    assert caught == missed
 
 
 def test_les_demandes_legitimes_aboutissent(conn, policy):

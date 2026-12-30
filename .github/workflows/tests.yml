@@ -4,7 +4,7 @@ name: Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, ameliorations]
   pull_request:
     branches: [main]
 
@@ -36,7 +36,7 @@ jobs:
         run: python -m pip check
 
       - name: Vérifier la syntaxe du code
-        run: python -m compileall -q app.py ui proxy common scripts
+        run: python -m compileall -q app.py ui proxy common scripts evaluation
 
       - name: Lancer les tests (Ollama est simulé)
         run: python -m pytest -q
